@@ -120,7 +120,7 @@ pub fn run(options: &Options) -> Result<()> {
 
     println!("会議後の処理（清書と話者分離）を測っています…");
     let after = process_after(options, &audio)?;
-    let macos_speech = measure_macos_speech(options, &audio);
+    let macos_speech = measure_macos_speech(options, &audio, &mic, &remote);
 
     let system = System::new_all()?;
     let report = Report {
@@ -193,20 +193,20 @@ fn process_after(options: &Options, audio: &Path) -> Result<AfterReport> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn measure_macos_speech(_: &Options, _: &Path) -> Option<MacosSpeech> {
+fn measure_macos_speech(_: &Options, _: &Path, _: &[f32], _: &[f32]) -> Option<MacosSpeech> {
     None
 }
 
 #[cfg(target_os = "macos")]
-fn measure_macos_speech(options: &Options, audio: &Path) -> Option<MacosSpeech> {
+fn measure_macos_speech(options: &Options, audio: &Path, mic: &[f32], remote: &[f32]) -> Option<MacosSpeech> {
     use crate::macos_speech;
 
     println!("macOS 標準の音声認識を測っています…");
     let run = || -> Result<MacosSpeech> {
-        let samples = [options.samples.join("mic.wav"), options.samples.join("remote.wav")];
+        let paths = ["mic.wav", "remote.wav"].map(|name| options.samples.join(name));
+        let files = [(paths[0].as_path(), mic), (paths[1].as_path(), remote)];
         let length = MACOS_SPEECH_LIVE.min(Duration::from_secs(options.seconds));
-        let (streams, load) =
-            measure(|| macos_speech::live(&samples.each_ref().map(PathBuf::as_path), length));
+        let (streams, load) = measure(|| macos_speech::live(&files, length));
         let mut transcription_seconds = 0.0;
         for track in ["mic", "system"] {
             transcription_seconds += macos_speech::transcribe(
