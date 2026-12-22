@@ -42,6 +42,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/artifactshare/meeting-record
 
 `audio/` と `text/` には計測中のマイクの音が入ります。結果を人に渡すときは `summary.txt` と `report.json` だけにしてください。
 
+macOS 26 以降の Mac では、macOS に入っている音声認識も同じ音声で測り、結果を並べて出します。日本語の認識モデルがまだ Mac に入っていなければ、Apple から自動でダウンロードされます。
+
 判定の目安は、録音が途切れないこと、文字起こしの遅れが 3 秒以内であること、会議後の処理が会議時間の半分以内で終わることです。
 
 ### 片付け
@@ -58,6 +60,12 @@ Rust の安定版が必要です。Linux では `libasound2-dev` も入れてく
 ```bash
 cargo test
 cargo run --release -- record --seconds 30 --out results/audio
+```
+
+Mac で macOS 標準の音声認識も測るときは、補助プログラムを同じフォルダに作ります。Xcode 26 以降が必要です。
+
+```bash
+xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6 macos/speech.swift -o target/release/macos-speech
 ```
 
 ## ライセンス

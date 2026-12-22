@@ -37,6 +37,7 @@ jobs:
           mkdir -p "$app/MacOS"
           cp packaging/Info.plist "$app/"
           cp target/release/meeting-recorder "$app/MacOS/"
+          xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6 macos/speech.swift -o "$app/MacOS/macos-speech"
           codesign --force --sign - "kit/Meeting Recorder.app"
           tar czf meeting-recorder-macos.tar.gz -C kit .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -69,6 +70,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       MEETING_RECORDER_ARGS: --no-record --seconds 30
       # The virtual GPU of the macOS runners crashes inside Apple's Metal driver.
