@@ -1,0 +1,20 @@
+# Third-party notices
+
+## Source code
+
+- `src/track.rs` is based on the recording code of [Tingo](https://github.com/tancheng33/tingo) (MIT, `licenses/tingo.txt`).
+
+## Sample audio
+
+`samples/*.wav` joins Japanese utterances from [FLEURS](https://huggingface.co/datasets/google/fleurs) (Google, CC BY 4.0) with one second of silence after each.
+
+## Downloaded at setup
+
+| Component | Origin | Licence |
+| --- | --- | --- |
+| NeMo-Speech.cpp 0.3.1 | [NVIDIA/NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) | Apache-2.0, see `share/licenses` in the download |
+| nemotron-3.5-asr-streaming-0.6b-ja-dialogue | [DeNA](https://huggingface.co/dena-ai/nemotron-3.5-asr-streaming-0.6b-ja-dialogue), based on NVIDIA Nemotron 3.5 ASR | OpenMDW-1.1, `licenses/OpenMDW-1.1.txt` |
+| parakeet-tdt_ctc-0.6b-ja-dialogue | [DeNA](https://huggingface.co/dena-ai/parakeet-tdt_ctc-0.6b-ja-dialogue), based on NVIDIA Parakeet TDT-CTC 0.6B Japanese | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Nemotron-3-Diarization | [NVIDIA](https://huggingface.co/nvidia/Nemotron-3-Diarization) | OpenMDW-1.1, `licenses/OpenMDW-1.1.txt` |
+
+The two DeNA models were converted from `.nemo` to GGUF and quantized to 8 bits by `.github/workflows/models.yml`. Nothing else was changed.
