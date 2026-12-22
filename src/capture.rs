@@ -149,7 +149,7 @@ impl Recorder {
 
     fn finish(mut self, end: Duration) -> Result<SourceReport> {
         self.write_pending()?;
-        self.track.pad_to(frame_at(end))?;
+        self.track.pad_end(frame_at(end))?;
         Ok(SourceReport { devices: self.devices, errors: self.errors, track: self.track.finish()? })
     }
 }
