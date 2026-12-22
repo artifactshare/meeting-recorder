@@ -13,7 +13,7 @@ use sysinfo::{ProcessesToUpdate, System};
 
 use crate::capture::{Recording, SourceReport, play_loop};
 use crate::live::{LiveReport, Recognizer};
-use crate::track::{SAMPLE_RATE, Track, read_wav};
+use crate::track::{SAMPLE_RATE, Track, read_wav, split_at_quiet_moments};
 
 /// Text that arrives later than this no longer follows the conversation.
 const MAX_LAG_SECONDS: f64 = 3.0;
@@ -159,19 +159,10 @@ fn sample_load(done: &AtomicBool) -> Result<Load> {
 
 fn process_after(options: &Options, audio: &Path) -> Result<AfterReport> {
     let text = options.out.join("text");
-    std::fs::create_dir_all(&text)?;
-    let transcription_seconds = run_tool(
-        options,
-        Command::new(tool(options))
-            .arg("bench")
-            .arg("asr")
-            .arg(audio)
-            .arg("--model")
-            .arg(options.models.join("parakeet-tdt_ctc-0.6b-ja-dialogue-q8_0.gguf"))
-            .args(["--mode", "offline", "--concurrency", "1", "--repetitions", "1", "--warmup", "0"])
-            .arg("--save")
-            .arg(&text),
-    )?;
+    let mut transcription_seconds = 0.0;
+    for track in ["mic", "system"] {
+        transcription_seconds += transcribe(options, &audio.join(format!("{track}.wav")), &text.join(track))?;
+    }
     // Only the remote side holds several speakers. The microphone track is the user.
     let diarization_seconds = run_tool(
         options,
@@ -184,6 +175,36 @@ fn process_after(options: &Options, audio: &Path) -> Result<AfterReport> {
             .arg(text.join("system.rttm")),
     )?;
     Ok(AfterReport { transcription_seconds, diarization_seconds })
+}
+
+/// Writes the text of each piece of the track into `out`, then joins them next to it.
+fn transcribe(options: &Options, track: &Path, out: &Path) -> Result<f64> {
+    let started = Instant::now();
+    let pieces = out.with_extension("pieces");
+    std::fs::create_dir_all(&pieces)?;
+    let samples = read_wav(track)?;
+    for (i, piece) in split_at_quiet_moments(&samples).into_iter().enumerate() {
+        write_wav(&pieces.join(format!("{i:04}.wav")), piece)?;
+    }
+    run_tool(
+        options,
+        Command::new(tool(options))
+            .arg("bench")
+            .arg("asr")
+            .arg(&pieces)
+            .arg("--model")
+            .arg(options.models.join("parakeet-tdt_ctc-0.6b-ja-dialogue-q8_0.gguf"))
+            .args(["--mode", "offline", "--concurrency", "1", "--repetitions", "1", "--warmup", "0"])
+            .arg("--save")
+            .arg(out),
+    )?;
+    let mut files = std::fs::read_dir(out)?.map(|e| Ok(e?.path())).collect::<Result<Vec<_>>>()?;
+    files.sort();
+    let lines = files.iter().map(std::fs::read_to_string).collect::<std::io::Result<Vec<_>>>()?;
+    std::fs::write(out.with_extension("txt"), lines.join("\n"))?;
+    std::fs::remove_dir_all(&pieces)?;
+    std::fs::remove_dir_all(out)?;
+    Ok(started.elapsed().as_secs_f64())
 }
 
 fn tool(options: &Options) -> PathBuf {
@@ -200,8 +221,12 @@ fn run_tool(options: &Options, command: &mut Command) -> Result<f64> {
 fn write_looped(path: &Path, samples: &[f32], seconds: u64) -> Result<()> {
     let looped: Vec<f32> =
         samples.iter().copied().cycle().take((seconds * SAMPLE_RATE as u64) as usize).collect();
+    write_wav(path, &looped)
+}
+
+fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
     let mut track = Track::create(path)?;
-    track.put(0, &looped)?;
+    track.put(0, samples)?;
     track.finish()?;
     Ok(())
 }

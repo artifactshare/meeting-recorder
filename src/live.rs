@@ -67,7 +67,12 @@ impl Recognizer {
         let mut handle = ptr::null_mut();
         let status = unsafe { (api.create)(&config, &mut handle) };
         api.check(status)?;
-        Ok(Self { api, handle, load_seconds: started.elapsed().as_secs_f64() })
+        let mut recognizer = Self { api, handle, load_seconds: 0.0 };
+        // The model file is read from disk on first use. Without this, the start of a meeting
+        // waits for the disk.
+        recognizer.run(&[&[0.0; CHUNK]], Duration::from_secs(3))?;
+        recognizer.load_seconds = started.elapsed().as_secs_f64();
+        Ok(recognizer)
     }
 
     /// Feeds each sample in a loop at speaking speed for `length`, all streams at once.

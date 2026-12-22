@@ -148,6 +148,32 @@ pub fn read_wav(path: &Path) -> anyhow::Result<Vec<f32>> {
         .collect())
 }
 
+/// Cuts audio into pieces of at most `MAX_PIECE` samples, at the quietest moment available.
+///
+/// The final speech model drops whole sentences from longer audio: on 207 seconds of joined
+/// Japanese utterances it lost 22% of the characters in one pass and 0.6% one utterance at a time.
+pub fn split_at_quiet_moments(samples: &[f32]) -> Vec<&[f32]> {
+    const MAX_PIECE: usize = 25 * SAMPLE_RATE as usize;
+    const MIN_PIECE: usize = 8 * SAMPLE_RATE as usize;
+    const WINDOW: usize = SAMPLE_RATE as usize * 3 / 10;
+
+    let energy = |window: &[f32]| window.iter().map(|s| s * s).sum::<f32>();
+    let mut pieces = Vec::new();
+    let mut rest = samples;
+    while rest.len() > MAX_PIECE {
+        let cut = (MIN_PIECE..MAX_PIECE - WINDOW)
+            .step_by(WINDOW / 4)
+            .min_by(|a, b| energy(&rest[*a..a + WINDOW]).total_cmp(&energy(&rest[*b..b + WINDOW])))
+            .expect("the search range is not empty")
+            + WINDOW / 2;
+        let (piece, tail) = rest.split_at(cut);
+        pieces.push(piece);
+        rest = tail;
+    }
+    pieces.push(rest);
+    pieces
+}
+
 /// Streaming windowed-sinc sample rate conversion.
 pub struct Resampler {
     step: f64,
@@ -258,6 +284,26 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 32_000);
         assert_eq!(read_wav(&path).unwrap().len(), 16_000);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn long_audio_is_cut_in_the_pauses() {
+        let second = SAMPLE_RATE as usize;
+        let mut audio = vec![0.3; 60 * second];
+        audio[14 * second..15 * second].fill(0.0);
+        audio[33 * second..34 * second].fill(0.0);
+        let pieces = split_at_quiet_moments(&audio);
+        let mut end = 0;
+        let ends: Vec<f64> = pieces
+            .iter()
+            .map(|p| {
+                end += p.len();
+                end as f64 / second as f64
+            })
+            .collect();
+        assert!((14.0..15.0).contains(&ends[0]) && (33.0..34.0).contains(&ends[1]), "{ends:?}");
+        assert!(pieces.iter().all(|p| p.len() <= 25 * second));
+        assert_eq!(pieces.concat(), audio);
     }
 
     fn tone_level_after_resampling(rate: u32, hz: f64) -> (usize, f64) {
