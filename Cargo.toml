@@ -1,0 +1,20 @@
+[package]
+name = "meeting-recorder"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Local-first meeting recorder and transcriber (experimental)"
+repository = "https://github.com/artifactshare/meeting-recorder"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+cpal = "0.17"
+libloading = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
+[profile.release]
+strip = true

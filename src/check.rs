@@ -1,0 +1,267 @@
+//! Runs the recorder and the speech models together, the way a meeting would, and reports
+//! whether this PC keeps up.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use sysinfo::{ProcessesToUpdate, System};
+
+use crate::capture::{Recording, SourceReport, play_loop};
+use crate::live::{LiveReport, Recognizer};
+use crate::track::{SAMPLE_RATE, Track, read_wav};
+
+/// Text that arrives later than this no longer follows the conversation.
+const MAX_LAG_SECONDS: f64 = 3.0;
+/// Processing after the meeting may take this share of the meeting time.
+const MAX_AFTER_RATIO: f64 = 0.5;
+/// Quieter than this, the recording holds no usable sound.
+const MIN_PEAK: f32 = 0.005;
+
+#[derive(clap::Args)]
+pub struct Options {
+    /// Unpacked NeMo-Speech.cpp folder that holds bin/ and, except on Windows, lib/.
+    #[arg(long, default_value = "runtime")]
+    runtime: PathBuf,
+    #[arg(long, default_value = "models")]
+    models: PathBuf,
+    #[arg(long, default_value = "samples")]
+    samples: PathBuf,
+    /// Receives the report and the recorded audio.
+    #[arg(long, default_value = "results")]
+    out: PathBuf,
+    #[arg(long, default_value_t = 180, value_parser = clap::value_parser!(u64).range(10..))]
+    seconds: u64,
+    /// cpu, metal or vulkan. The runtime folder must support it.
+    #[arg(long, default_value = "cpu")]
+    device: String,
+    /// Skip the recording and measure speech recognition only.
+    #[arg(long)]
+    no_record: bool,
+}
+
+#[derive(Serialize)]
+struct Report {
+    version: &'static str,
+    os: String,
+    cpu: String,
+    cores: usize,
+    memory_gb: f64,
+    device: String,
+    seconds: u64,
+    recording: Option<Recording>,
+    live: LiveReport,
+    during: Load,
+    after: AfterReport,
+}
+
+/// Averages over the live part. `cpu_percent` covers the whole PC, other applications included.
+#[derive(Serialize)]
+struct Load {
+    cpu_percent: f32,
+    speech_memory_gb: f64,
+}
+
+#[derive(Serialize)]
+struct AfterReport {
+    transcription_seconds: f64,
+    diarization_seconds: f64,
+}
+
+pub fn run(options: &Options) -> Result<()> {
+    let sample =
+        |name: &str| read_wav(&options.samples.join(name)).with_context(|| format!("cannot read {name}"));
+    let (mic, remote) = (sample("mic.wav")?, sample("remote.wav")?);
+    let audio = options.out.join("audio");
+    std::fs::create_dir_all(&audio)?;
+    let length = Duration::from_secs(options.seconds);
+
+    println!("音声認識モデルを読み込んでいます…");
+    let live_model = options.models.join("nemotron-3.5-asr-streaming-0.6b-ja-dialogue-q8_0.gguf");
+    let recognizer = Recognizer::load(&options.runtime, &live_model, options.device != "cpu")?;
+
+    println!("{} 秒間、会議中と同じ負荷をかけます…", options.seconds);
+    let (live, during, recording) = if options.no_record {
+        write_looped(&audio.join("mic.wav"), &mic, options.seconds)?;
+        write_looped(&audio.join("system.wav"), &remote, options.seconds)?;
+        let (live, during) = measure(|| recognizer.run(&[&mic, &remote], length));
+        (live?, during, None)
+    } else {
+        let _playing = play_loop(&remote).context("cannot play the sample audio")?;
+        let mut recorder = Command::new(std::env::current_exe()?)
+            .arg("record")
+            .args(["--seconds", &options.seconds.to_string(), "--out"])
+            .arg(&audio)
+            .stdout(Stdio::null())
+            .spawn()?;
+        let (live, during) = measure(|| recognizer.run(&[&mic, &remote], length));
+        ensure!(recorder.wait()?.success(), "the recorder stopped with an error");
+        let recording = serde_json::from_slice(&std::fs::read(audio.join("record.json"))?)?;
+        (live?, during, Some(recording))
+    };
+    drop(recognizer);
+
+    println!("会議後の処理（清書と話者分離）を測っています…");
+    let after = process_after(options, &audio)?;
+
+    let system = System::new_all()?;
+    let report = Report {
+        version: env!("CARGO_PKG_VERSION"),
+        os: System::long_os_version().unwrap_or_default(),
+        cpu: system.cpus().first().map(|c| c.brand().trim().to_owned()).unwrap_or_default(),
+        cores: system.cpus().len(),
+        memory_gb: gigabytes(system.total_memory()),
+        device: options.device.clone(),
+        seconds: options.seconds,
+        recording,
+        live,
+        during: during?,
+        after,
+    };
+    std::fs::write(options.out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
+    let summary = summarize(&report);
+    std::fs::write(options.out.join("summary.txt"), &summary)?;
+    println!("\n{summary}");
+    Ok(())
+}
+
+fn measure<T>(work: impl FnOnce() -> T) -> (T, Result<Load>) {
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let sampler = scope.spawn(|| sample_load(&done));
+        let result = work();
+        done.store(true, Ordering::Relaxed);
+        (result, sampler.join().expect("load sampler panicked"))
+    })
+}
+
+fn sample_load(done: &AtomicBool) -> Result<Load> {
+    let mut system = System::new()?;
+    system.refresh_cpu_usage();
+    let own = sysinfo::get_current_pid().ok();
+    let (mut total, mut samples, mut memory) = (0.0, 0, 0);
+    while !done.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_secs(1));
+        system.refresh_cpu_usage();
+        total += system.global_cpu_usage();
+        samples += 1;
+        if let Some(pid) = own {
+            system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+            memory = memory.max(system.process(pid).map_or(0, |p| p.memory()));
+        }
+    }
+    Ok(Load { cpu_percent: total / samples.max(1) as f32, speech_memory_gb: gigabytes(memory) })
+}
+
+fn process_after(options: &Options, audio: &Path) -> Result<AfterReport> {
+    let text = options.out.join("text");
+    std::fs::create_dir_all(&text)?;
+    let transcription_seconds = run_tool(
+        options,
+        Command::new(tool(options))
+            .arg("bench")
+            .arg("asr")
+            .arg(audio)
+            .arg("--model")
+            .arg(options.models.join("parakeet-tdt_ctc-0.6b-ja-dialogue-q8_0.gguf"))
+            .args(["--mode", "offline", "--concurrency", "1", "--repetitions", "1", "--warmup", "0"])
+            .arg("--save")
+            .arg(&text),
+    )?;
+    // Only the remote side holds several speakers. The microphone track is the user.
+    let diarization_seconds = run_tool(
+        options,
+        Command::new(tool(options))
+            .arg("diarize")
+            .arg(audio.join("system.wav"))
+            .arg("--model")
+            .arg(options.models.join("Nemotron-3-Diarization.q8_0.gguf"))
+            .args(["--preset", "v3-offline", "--format", "rttm", "--force", "--output"])
+            .arg(text.join("system.rttm")),
+    )?;
+    Ok(AfterReport { transcription_seconds, diarization_seconds })
+}
+
+fn tool(options: &Options) -> PathBuf {
+    options.runtime.join("bin").join(if cfg!(windows) { "nemo-speech.exe" } else { "nemo-speech" })
+}
+
+fn run_tool(options: &Options, command: &mut Command) -> Result<f64> {
+    let started = Instant::now();
+    let output = command.args(["--device", &options.device]).output().context("cannot start nemo-speech")?;
+    ensure!(output.status.success(), "nemo-speech failed: {}", String::from_utf8_lossy(&output.stderr));
+    Ok(started.elapsed().as_secs_f64())
+}
+
+fn write_looped(path: &Path, samples: &[f32], seconds: u64) -> Result<()> {
+    let looped: Vec<f32> =
+        samples.iter().copied().cycle().take((seconds * SAMPLE_RATE as u64) as usize).collect();
+    let mut track = Track::create(path)?;
+    track.put(0, &looped)?;
+    track.finish()?;
+    Ok(())
+}
+
+fn gigabytes(bytes: u64) -> f64 {
+    bytes as f64 / (1u64 << 30) as f64
+}
+
+fn summarize(report: &Report) -> String {
+    let mark = |ok: bool| if ok { "○" } else { "×" };
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} / {} スレッド / {:.0} GB / {}",
+        report.cpu, report.cores, report.memory_gb, report.os
+    );
+    let _ = writeln!(out, "処理方法: {}、測定 {} 秒\n", report.device, report.seconds);
+    if let Some(recording) = &report.recording {
+        for (name, source) in [("自分のマイク", &recording.mic), ("相手の音声", &recording.system)]
+        {
+            let _ = writeln!(out, "{} {name}の録音: {}", mark(recorded(source)), describe(source));
+        }
+    }
+    let lag = report.live.streams.iter().map(|s| s.lag_p95.max(s.lag_at_end)).fold(0.0, f64::max);
+    let _ = writeln!(
+        out,
+        "{} 会議中の文字起こし（2 系統同時）: 遅れは 95% が {lag:.1} 秒以内（目安 {MAX_LAG_SECONDS:.0} 秒以内）",
+        mark(lag <= MAX_LAG_SECONDS)
+    );
+    let after = report.after.transcription_seconds + report.after.diarization_seconds;
+    let ratio = after / report.seconds as f64;
+    let _ = writeln!(
+        out,
+        "{} 会議後の処理: {after:.0} 秒（会議時間の {:.0}%、目安 {:.0}% 以内）",
+        mark(ratio <= MAX_AFTER_RATIO),
+        ratio * 100.0,
+        MAX_AFTER_RATIO * 100.0
+    );
+    let _ = writeln!(
+        out,
+        "  測定中の PC 全体の CPU 使用率 {:.0}%、音声認識のメモリ {:.1} GB",
+        report.during.cpu_percent, report.during.speech_memory_gb
+    );
+    out
+}
+
+fn recorded(source: &SourceReport) -> bool {
+    source.errors.is_empty() && source.track.gaps == 0 && source.track.peak >= MIN_PEAK
+}
+
+fn describe(source: &SourceReport) -> String {
+    let track = &source.track;
+    if let Some(error) = source.errors.first() {
+        return format!("エラー（{error}）");
+    }
+    if track.first_audio_seconds.is_none() || track.peak < MIN_PEAK {
+        return "音が入っていません。録音の許可と音量を確認してください".into();
+    }
+    if track.gaps > 0 {
+        return format!("{} 回、合計 {:.1} 秒途切れました", track.gaps, track.gap_seconds);
+    }
+    format!("途切れなし（{}）", source.devices.join("、"))
+}
