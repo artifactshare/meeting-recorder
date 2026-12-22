@@ -95,6 +95,12 @@ impl Track {
         file.sync_data()
     }
 
+    /// Fills the track up to its end. The last packet rarely lands exactly there, so only a longer
+    /// stretch is a gap.
+    pub fn pad_end(&mut self, end: u64) -> io::Result<()> {
+        if end > self.frames + JITTER_FRAMES { self.pad_to(end) } else { Ok(()) }
+    }
+
     pub fn finish(mut self) -> io::Result<TrackStats> {
         self.checkpoint()?;
         let seconds = |frames: u64| frames as f64 / SAMPLE_RATE as f64;
@@ -227,6 +233,19 @@ mod tests {
         let audio = read_wav(&path).unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(audio.len(), 24_000);
+    }
+
+    #[test]
+    fn only_a_device_that_stopped_early_leaves_a_gap_at_the_end() {
+        for (recorded, gaps) in [(15_954, 0), (8_000, 1)] {
+            let path = temp("end");
+            let mut track = Track::create(&path).unwrap();
+            track.put(0, &vec![0.5; recorded]).unwrap();
+            track.pad_end(16_000).unwrap();
+            let stats = track.finish().unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(stats.gaps, gaps, "{recorded}");
+        }
     }
 
     #[test]
