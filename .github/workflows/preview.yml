@@ -71,6 +71,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       MEETING_RECORDER_ARGS: --no-record --seconds 30
+      # The virtual GPU of the macOS runners crashes inside Apple's Metal driver.
+      MEETING_RECORDER_DEVICE: cpu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Windows'

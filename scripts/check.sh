@@ -41,7 +41,7 @@ while read -r sha256 url; do
 done <"$dir/models.txt"
 
 out="$dir/results/$(date +%Y%m%d-%H%M%S)"
-args=(check --device metal --runtime "$dir/$runtime" --models "$dir/models" --samples "$dir/samples" --out "$out")
+args=(check --device "${MEETING_RECORDER_DEVICE:-metal}" --runtime "$dir/$runtime" --models "$dir/models" --samples "$dir/samples" --out "$out")
 if [ -n "${CI:-}" ]; then
   # shellcheck disable=SC2086
   exec "$app/Contents/MacOS/meeting-recorder" "${args[@]}" ${MEETING_RECORDER_ARGS:-}
