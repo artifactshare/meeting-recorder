@@ -135,8 +135,10 @@ pub fn read_wav(path: &Path) -> anyhow::Result<Vec<f32>> {
         path.display()
     );
     Ok(bytes[HEADER_BYTES as usize..]
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b) as f32 / 32768.0)
         .collect())
 }
 
