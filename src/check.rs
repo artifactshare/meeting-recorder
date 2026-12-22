@@ -12,7 +12,7 @@ use serde::Serialize;
 use sysinfo::{ProcessesToUpdate, System};
 
 use crate::capture::{Recording, SourceReport, play_loop};
-use crate::live::{LiveReport, Recognizer};
+use crate::live::{LiveReport, Recognizer, StreamReport};
 use crate::track::{SAMPLE_RATE, Track, read_wav, split_at_quiet_moments};
 
 /// Text that arrives later than this no longer follows the conversation.
@@ -21,6 +21,9 @@ const MAX_LAG_SECONDS: f64 = 3.0;
 const MAX_AFTER_RATIO: f64 = 0.5;
 /// Quieter than this, the recording holds no usable sound.
 const MIN_PEAK: f32 = 0.005;
+/// The recorder is already measured under the heavier load of the bundled models.
+#[cfg(target_os = "macos")]
+const MACOS_SPEECH_LIVE: Duration = Duration::from_secs(60);
 
 #[derive(clap::Args)]
 pub struct Options {
@@ -57,6 +60,16 @@ struct Report {
     live: LiveReport,
     during: Load,
     after: AfterReport,
+    macos_speech: Option<MacosSpeech>,
+}
+
+/// The recognizer built into macOS, measured after the bundled models on the same audio.
+#[derive(Serialize)]
+#[serde(untagged)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum MacosSpeech {
+    Measured { live_seconds: u64, streams: Vec<StreamReport>, cpu_percent: f32, transcription_seconds: f64 },
+    Unavailable { reason: String },
 }
 
 /// Averages over the live part. `cpu_percent` covers the whole PC, other applications included.
@@ -107,6 +120,7 @@ pub fn run(options: &Options) -> Result<()> {
 
     println!("会議後の処理（清書と話者分離）を測っています…");
     let after = process_after(options, &audio)?;
+    let macos_speech = measure_macos_speech(options, &audio);
 
     let system = System::new_all()?;
     let report = Report {
@@ -121,6 +135,7 @@ pub fn run(options: &Options) -> Result<()> {
         live,
         during: during?,
         after,
+        macos_speech,
     };
     std::fs::write(options.out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
     let summary = summarize(&report);
@@ -175,6 +190,38 @@ fn process_after(options: &Options, audio: &Path) -> Result<AfterReport> {
             .arg(text.join("system.rttm")),
     )?;
     Ok(AfterReport { transcription_seconds, diarization_seconds })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn measure_macos_speech(_: &Options, _: &Path) -> Option<MacosSpeech> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn measure_macos_speech(options: &Options, audio: &Path) -> Option<MacosSpeech> {
+    use crate::macos_speech;
+
+    println!("macOS 標準の音声認識を測っています…");
+    let run = || -> Result<MacosSpeech> {
+        let samples = [options.samples.join("mic.wav"), options.samples.join("remote.wav")];
+        let length = MACOS_SPEECH_LIVE.min(Duration::from_secs(options.seconds));
+        let (streams, load) =
+            measure(|| macos_speech::live(&samples.each_ref().map(PathBuf::as_path), length));
+        let mut transcription_seconds = 0.0;
+        for track in ["mic", "system"] {
+            transcription_seconds += macos_speech::transcribe(
+                &audio.join(format!("{track}.wav")),
+                &options.out.join("text").join(format!("{track}.macos.txt")),
+            )?;
+        }
+        Ok(MacosSpeech::Measured {
+            live_seconds: length.as_secs(),
+            streams: streams?,
+            cpu_percent: load?.cpu_percent,
+            transcription_seconds,
+        })
+    };
+    Some(run().unwrap_or_else(|error| MacosSpeech::Unavailable { reason: format!("{error:#}") }))
 }
 
 /// Writes the text of each piece of the track into `out`, then joins them next to it.
@@ -250,7 +297,7 @@ fn summarize(report: &Report) -> String {
             let _ = writeln!(out, "{} {name}の録音: {}", mark(recorded(source)), describe(source));
         }
     }
-    let lag = report.live.streams.iter().map(|s| s.lag_p95.max(s.lag_at_end)).fold(0.0, f64::max);
+    let lag = worst_lag(&report.live.streams);
     let _ = writeln!(
         out,
         "{} 会議中の文字起こし（2 系統同時）: 遅れは 95% が {lag:.1} 秒以内（目安 {MAX_LAG_SECONDS:.0} 秒以内）",
@@ -270,7 +317,30 @@ fn summarize(report: &Report) -> String {
         "  測定中の PC 全体の CPU 使用率 {:.0}%、音声認識のメモリ {:.1} GB",
         report.during.cpu_percent, report.during.speech_memory_gb
     );
+    match &report.macos_speech {
+        None => {}
+        Some(MacosSpeech::Unavailable { reason }) => {
+            let _ = writeln!(out, "\nmacOS 標準の音声認識: 測れませんでした（{reason}）");
+        }
+        Some(MacosSpeech::Measured { streams, cpu_percent, transcription_seconds, .. }) => {
+            let lag = worst_lag(streams);
+            let _ = writeln!(out, "\nmacOS 標準の音声認識");
+            let _ = writeln!(
+                out,
+                "{} 会議中の文字起こし（2 系統同時）: 遅れは 95% が {lag:.1} 秒以内",
+                mark(lag <= MAX_LAG_SECONDS)
+            );
+            let _ = writeln!(
+                out,
+                "  会議後の文字起こし: {transcription_seconds:.0} 秒、測定中の PC 全体の CPU 使用率 {cpu_percent:.0}%"
+            );
+        }
+    }
     out
+}
+
+fn worst_lag(streams: &[StreamReport]) -> f64 {
+    streams.iter().map(|s| s.lag_p95.max(s.lag_at_end)).fold(0.0, f64::max)
 }
 
 fn recorded(source: &SourceReport) -> bool {

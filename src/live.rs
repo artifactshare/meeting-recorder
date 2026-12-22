@@ -24,7 +24,7 @@ pub struct LiveReport {
 }
 
 /// Lag is the time from the end of a spoken chunk to its text.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, PartialEq)]
 pub struct StreamReport {
     pub updates: usize,
     pub lag_p50: f64,
@@ -32,6 +32,22 @@ pub struct StreamReport {
     pub lag_max: f64,
     pub lag_at_end: f64,
     pub transcript: String,
+}
+
+impl StreamReport {
+    pub fn new(updates: usize, mut lags: Vec<f64>, transcript: String) -> Result<Self> {
+        let lag_at_end = *lags.last().context("no text arrived")?;
+        lags.sort_by(f64::total_cmp);
+        let percentile = |p: usize| lags[(lags.len() * p / 100).min(lags.len() - 1)];
+        Ok(Self {
+            updates,
+            lag_p50: percentile(50),
+            lag_p95: percentile(95),
+            lag_max: percentile(100),
+            lag_at_end,
+            transcript,
+        })
+    }
 }
 
 pub struct Recognizer {
@@ -124,17 +140,7 @@ impl Recognizer {
             }
             lags.push(start.elapsed().saturating_sub(spoken).as_secs_f64());
         }
-        let lag_at_end = *lags.last().context("the run is shorter than one chunk")?;
-        lags.sort_by(f64::total_cmp);
-        let percentile = |p: usize| lags[(lags.len() * p / 100).min(lags.len() - 1)];
-        Ok(StreamReport {
-            updates: lags.len(),
-            lag_p50: percentile(50),
-            lag_p95: percentile(95),
-            lag_max: percentile(100),
-            lag_at_end,
-            transcript,
-        })
+        StreamReport::new(lags.len(), lags, transcript)
     }
 }
 

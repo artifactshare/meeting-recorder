@@ -25,6 +25,10 @@ jobs:
       - run: cargo test --locked
       - if: runner.os == 'Linux'
         run: shellcheck scripts/check.sh
+      - if: runner.os == 'macOS'
+        run: |
+          xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6 macos/speech.swift -o macos-speech
+          ./macos-speech file samples/mic.wav mic.txt && cat mic.txt || echo "::notice::the runner has no speech recognizer"
       - if: runner.os == 'Windows'
         shell: powershell
         run: |

@@ -1,6 +1,8 @@
 mod capture;
 mod check;
 mod live;
+#[cfg(target_os = "macos")]
+mod macos_speech;
 mod track;
 
 use std::path::PathBuf;
