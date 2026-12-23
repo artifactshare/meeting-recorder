@@ -1,7 +1,7 @@
 // Transcribes Japanese with the recognizer built into macOS 26 and later.
 //
 //   macos-speech live <seconds> <wav>...   feeds the files at speaking speed, all at once, and prints JSON
-//   macos-speech file <wav> <txt>          transcribes one recording as fast as possible
+//   macos-speech file <wav>                transcribes one recording as fast as possible, and prints JSON
 
 import AVFoundation
 import Speech
@@ -16,6 +16,12 @@ struct StreamResult: Encodable {
     /// For each tenth of a second of audio, how long after it was spoken its text arrived.
     let lags: [Double]
     let transcript: String
+}
+
+struct Phrase: Encodable {
+    let start: Double
+    let end: Double
+    let text: String
 }
 
 @available(macOS 26, *)
@@ -33,16 +39,19 @@ func makeTranscriber(_ reporting: Set<SpeechTranscriber.ReportingOption>) async 
 }
 
 @available(macOS 26, *)
-func transcribe(file: URL) async throws -> String {
+func transcribe(file: URL) async throws -> [Phrase] {
     let transcriber = try await makeTranscriber([])
     let analyzer = SpeechAnalyzer(modules: [transcriber])
-    async let text = transcriber.results.reduce(into: "") { $0 += String($1.text.characters) }
+    async let phrases = transcriber.results.reduce(into: [Phrase]()) {
+        $0.append(
+            Phrase(start: $1.range.start.seconds, end: $1.range.end.seconds, text: String($1.text.characters)))
+    }
     if let end = try await analyzer.analyzeSequence(from: AVAudioFile(forReading: file)) {
         try await analyzer.finalizeAndFinish(through: end)
     } else {
         await analyzer.cancelAndFinishNow()
     }
-    return try await text
+    return try await phrases
 }
 
 @available(macOS 26, *)
@@ -163,9 +172,9 @@ struct Main {
                 }
                 FileHandle.standardOutput.write(try JSONEncoder().encode(results))
             case "file":
-                guard arguments.count == 3 else { throw Failure("usage") }
-                let text = try await transcribe(file: URL(fileURLWithPath: arguments[1]))
-                try text.write(toFile: arguments[2], atomically: true, encoding: .utf8)
+                guard arguments.count == 2 else { throw Failure("usage") }
+                let phrases = try await transcribe(file: URL(fileURLWithPath: arguments[1]))
+                FileHandle.standardOutput.write(try JSONEncoder().encode(phrases))
             default:
                 throw Failure("usage")
             }

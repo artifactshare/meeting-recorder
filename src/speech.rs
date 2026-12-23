@@ -3,14 +3,15 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use crate::track::SAMPLE_RATE;
+use crate::live::CHUNK;
+use crate::track::{SAMPLE_RATE, split_at_quiet_moments};
 
 /// 20 ms, short enough to see the pauses between words.
 const STEP: usize = SAMPLE_RATE as usize / 50;
 /// A chunk holds speech once this many steps are loud (100 ms). Clicks and key strokes are shorter.
 const MIN_LOUD_STEPS: usize = 5;
-/// Quieter than this (about -46 dBFS), a step is never speech.
-const MIN_LEVEL: f32 = 0.005;
+/// Quieter than this (-60 dBFS), a step is never speech. Some people arrive barely louder.
+const MIN_LEVEL: f32 = 0.001;
 /// Speech stands out from the background noise by this factor (about 10 dB).
 const ABOVE_NOISE: f32 = 3.0;
 /// The background noise is the quietest level heard in this many chunks.
@@ -30,12 +31,7 @@ impl Default for SpeechDetector {
 
 impl SpeechDetector {
     pub fn hears_speech(&mut self, chunk: &[f32]) -> bool {
-        let mut levels: Vec<f32> = chunk
-            .as_chunks::<STEP>()
-            .0
-            .iter()
-            .map(|step| (step.iter().map(|s| s * s).sum::<f32>() / STEP as f32).sqrt())
-            .collect();
+        let mut levels = levels(chunk);
         levels.sort_by(f32::total_cmp);
         let Some(quiet) = levels.get(levels.len() / 10) else { return false };
         self.noise.push_back(*quiet);
@@ -67,6 +63,80 @@ pub fn spoken_ranges(samples: &[f32], chunk: usize) -> Vec<Range<usize>> {
     ranges
 }
 
+/// The utterances in a whole recording. The speech model does not say when a word was spoken, so
+/// the start of its utterance has to do. Short ones place the text well, long ones give the model
+/// more context.
+pub fn utterances(samples: &[f32]) -> Vec<Range<usize>> {
+    let mut utterances = Vec::new();
+    for spoken in spoken_ranges(samples, CHUNK) {
+        let mut start = spoken.start;
+        for piece in cut_in_pauses(&samples[spoken]) {
+            for part in split_at_quiet_moments(piece) {
+                utterances.push(start..start + part.len());
+                start += part.len();
+            }
+        }
+    }
+    utterances
+}
+
+/// Cuts in the middle of the pauses. Every piece holds some seconds of speech, because the model
+/// makes up words for a piece of mere noise.
+fn cut_in_pauses(samples: &[f32]) -> Vec<&[f32]> {
+    /// 0.4 s, longer than the gaps inside a sentence.
+    const MIN_PAUSE_STEPS: usize = 20;
+    const MIN_SPEECH_STEPS: usize = 2 * SAMPLE_RATE as usize / STEP;
+
+    let levels = levels(samples);
+    let threshold = speech_level(&levels);
+    let mut cuts = vec![0];
+    let (mut speech, mut quiet) = (0, 0);
+    for (i, level) in levels.iter().enumerate() {
+        if *level > threshold {
+            speech += 1;
+            quiet = 0;
+            continue;
+        }
+        quiet += 1;
+        if quiet >= MIN_PAUSE_STEPS && speech >= MIN_SPEECH_STEPS {
+            cuts.push((i - quiet / 2) * STEP);
+            (speech, quiet) = (0, 0);
+        }
+    }
+    if speech < MIN_SPEECH_STEPS && cuts.len() > 1 {
+        cuts.pop();
+    }
+    cuts.push(samples.len());
+    cuts.windows(2).map(|cut| &samples[cut[0]..cut[1]]).collect()
+}
+
+/// Where the talk begins and ends in an utterance, without the silence around it.
+pub fn talk(utterance: &[f32]) -> Range<usize> {
+    let levels = levels(utterance);
+    let threshold = speech_level(&levels);
+    // A click is louder than the threshold, but short.
+    let talks = |steps: &[f32]| steps.iter().filter(|level| **level > threshold).count() >= MIN_LOUD_STEPS;
+    let mut windows = levels.windows(2 * MIN_LOUD_STEPS);
+    let Some(first) = windows.position(talks) else { return 0..utterance.len() };
+    let last = windows.rposition(talks).map_or(first, |after| first + 1 + after);
+    first * STEP..(last + 2 * MIN_LOUD_STEPS) * STEP
+}
+
+/// Steps louder than this are speech, judged by the other steps of the same recording.
+fn speech_level(levels: &[f32]) -> f32 {
+    let mut sorted = levels.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let level_above = |share: f32| sorted.get((sorted.len() as f32 * share) as usize).copied().unwrap_or(0.0);
+    // Someone who hardly pauses leaves no background noise to measure.
+    (ABOVE_NOISE * level_above(0.05)).min(level_above(0.9) / ABOVE_NOISE).max(MIN_LEVEL)
+}
+
+/// The root mean square of each step.
+fn levels(samples: &[f32]) -> Vec<f32> {
+    let level = |step: &[f32; STEP]| (step.iter().map(|s| s * s).sum::<f32>() / STEP as f32).sqrt();
+    samples.as_chunks().0.iter().map(level).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +160,38 @@ mod tests {
             let ranges = spoken_ranges(&audio(60, noise, 40..45), SECOND);
             assert_eq!(ranges.last(), Some(&(39 * SECOND..46 * SECOND)), "{noise}");
         }
+    }
+
+    #[test]
+    fn utterances_are_cut_in_the_pauses_and_lose_nothing_between_them() {
+        let mut samples = audio(30, 0.001, 0..30);
+        for pause in [5, 12, 13, 20, 29] {
+            samples[pause * SECOND..pause * SECOND + SECOND / 2].fill(0.001);
+        }
+        let utterances = utterances(&samples);
+        let starts: Vec<f64> = utterances.iter().map(|u| u.start as f64 / SECOND as f64).collect();
+        // The words between 12.5 and 13 s, and after 29.5 s, are too few to stand alone.
+        assert_eq!(starts.len(), 4, "{starts:?}");
+        for (start, expected) in starts.iter().zip([0.0, 5.2, 12.2, 20.2]) {
+            assert!((start - expected).abs() < 0.1, "{starts:?}");
+        }
+        assert!(utterances.windows(2).all(|pair| pair[0].end == pair[1].start));
+        assert_eq!(utterances.last().unwrap().end, samples.len());
+    }
+
+    #[test]
+    fn the_talk_is_found_inside_the_silence_around_it() {
+        let mut samples = audio(12, 0.001, 5..9);
+        samples[2 * SECOND..2 * SECOND + 400].fill(0.9);
+        let talk = talk(&samples);
+        assert!(talk.start.abs_diff(5 * SECOND) < SECOND / 5, "{talk:?}");
+        assert!(talk.end.abs_diff(9 * SECOND) < SECOND / 5, "{talk:?}");
+    }
+
+    #[test]
+    fn a_quiet_voice_is_speech() {
+        let samples: Vec<f32> = audio(20, 0.001, 5..10).iter().map(|s| s * 0.03).collect();
+        assert_eq!(spoken_ranges(&samples, SECOND).last(), Some(&(4 * SECOND..11 * SECOND)));
     }
 
     #[test]

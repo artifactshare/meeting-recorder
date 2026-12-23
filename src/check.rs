@@ -17,7 +17,8 @@ use crate::folder::{Recording, SourceReport};
 use crate::live::{CHUNK, LiveReport, PERIOD, Recognizer, StreamReport};
 use crate::power;
 use crate::speech::spoken_ranges;
-use crate::track::{SAMPLE_RATE, Track, read_wav, split_at_quiet_moments};
+use crate::track::{SAMPLE_RATE, read_wav, split_at_quiet_moments, write_wav};
+use crate::transcript::FINAL_MODEL;
 
 /// Text that arrives later than this no longer follows the conversation.
 const MAX_LAG_SECONDS: f64 = 3.0;
@@ -250,10 +251,11 @@ fn measure_macos_speech(options: &Options, audio: &Path, mic: &[f32], remote: &[
         let (streams, load) = measure(|| macos_speech::live(&files, length));
         let mut transcription_seconds = 0.0;
         for track in ["mic", "system"] {
-            transcription_seconds += macos_speech::transcribe(
-                &audio.join(format!("{track}.wav")),
-                &options.out.join("text").join(format!("{track}.macos.txt")),
-            )?;
+            let started = Instant::now();
+            let phrases = macos_speech::transcribe(&audio.join(format!("{track}.wav")))?;
+            transcription_seconds += started.elapsed().as_secs_f64();
+            let text: String = phrases.into_iter().map(|phrase| phrase.text).collect();
+            std::fs::write(options.out.join("text").join(format!("{track}.macos.txt")), text)?;
         }
         Ok(MacosSpeech::Measured {
             live_seconds: length.as_secs(),
@@ -287,7 +289,7 @@ fn transcribe<'a>(options: &Options, samples: impl Iterator<Item = &'a [f32]>, o
             .arg("asr")
             .arg(&pieces)
             .arg("--model")
-            .arg(options.models.join("parakeet-tdt_ctc-0.6b-ja-dialogue-q8_0.gguf"))
+            .arg(options.models.join(FINAL_MODEL))
             .args(["--mode", "offline", "--concurrency", "1", "--repetitions", "1", "--warmup", "0"])
             .arg("--save")
             .arg(out),
@@ -317,13 +319,6 @@ fn conversation(sample: &[f32], seconds: u64, turn: Range<usize>) -> Vec<f32> {
     let second = SAMPLE_RATE as usize;
     let samples = sample.iter().copied().cycle().take(seconds as usize * second);
     samples.enumerate().map(|(i, s)| if turn.contains(&(i / second % TURNS)) { s } else { 0.0 }).collect()
-}
-
-fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
-    let mut track = Track::create(path)?;
-    track.put(0, samples)?;
-    track.finish()?;
-    Ok(())
 }
 
 fn gigabytes(bytes: u64) -> f64 {

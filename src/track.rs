@@ -137,6 +137,13 @@ fn header(frames: u64) -> [u8; HEADER_BYTES as usize] {
     h
 }
 
+pub fn write_wav(path: &Path, samples: &[f32]) -> io::Result<()> {
+    let mut track = Track::create(path)?;
+    track.put(0, samples)?;
+    track.finish()?;
+    Ok(())
+}
+
 /// Makes a file whose recorder died complete again: the header gets the length of the audio that
 /// reached the disk.
 pub fn repair(path: &Path) -> anyhow::Result<TrackStats> {

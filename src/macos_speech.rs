@@ -1,8 +1,8 @@
-//! Measures the recognizer built into macOS, through the `macos-speech` helper next to this program.
+//! The recognizer built into macOS, through the `macos-speech` helper next to this program.
 
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -20,6 +20,14 @@ struct Stream {
     updates: usize,
     lags: Vec<f64>,
     transcript: String,
+}
+
+/// `start` and `end` are seconds from the start of the file.
+#[derive(Deserialize)]
+pub struct Phrase {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
 }
 
 /// Feeds each file, given with its samples, in a loop at speaking speed for `length`, all at once.
@@ -44,11 +52,9 @@ fn spoken_lags(lags: &[f64], samples: &[f32]) -> Vec<f64> {
     lags.iter().zip(spoken.cycle()).filter(|(_, spoken)| *spoken).map(|(lag, _)| *lag).collect()
 }
 
-/// Writes the text of `audio` to `text` and returns the seconds it took.
-pub fn transcribe(audio: &Path, text: &Path) -> Result<f64> {
-    let started = Instant::now();
-    helper(|c| c.arg("file").arg(audio).arg(text))?;
-    Ok(started.elapsed().as_secs_f64())
+/// Transcribes a whole file, as fast as possible.
+pub fn transcribe(audio: &Path) -> Result<Vec<Phrase>> {
+    Ok(serde_json::from_slice(&helper(|c| c.arg("file").arg(audio))?)?)
 }
 
 fn helper(arguments: impl FnOnce(&mut Command) -> &mut Command) -> Result<Vec<u8>> {
