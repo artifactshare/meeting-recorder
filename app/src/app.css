@@ -230,6 +230,55 @@ textarea::placeholder {
   flex-basis: 100%;
   color: var(--danger-dark);
 }
+h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.setup {
+  margin-top: 8px;
+}
+.setup li {
+  display: grid;
+  grid-template-columns: 160px 1fr auto;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 68px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.setup li > p {
+  color: var(--ink-soft);
+}
+.setup li > .setup-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--good);
+}
+.setup li > .error-note {
+  grid-column: 2 / -1;
+  color: var(--danger-dark);
+}
+.setup-download {
+  display: grid;
+  grid-column: 2 / -1;
+  grid-template-columns: 1fr 48px;
+  align-items: center;
+  gap: 4px 12px;
+}
+.setup-download p {
+  grid-column: 1 / -1;
+  color: var(--ink-soft);
+}
+.setup-download progress {
+  margin: 0;
+}
+.setup-download .time {
+  font-size: 0.875rem;
+  text-align: right;
+}
+
 .meetings {
   margin-top: 8px;
 }

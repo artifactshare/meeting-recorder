@@ -1,14 +1,17 @@
 import { useState } from 'react'
 
-import { type Meeting, startMeeting } from './api'
+import { type Meeting, type Setup, startMeeting } from './api'
 import { duration, startedAt, titleOf } from './format'
 import { Button, ErrorNote } from './parts'
+import { SetupSteps } from './setup-steps'
 
-export function ListScreen({ meetings, error, onStarted, onOpen }: {
+export function ListScreen({ meetings, setup, error, onStarted, onOpen, onTried }: {
   meetings: Meeting[] | undefined
+  setup: Setup | undefined
   error: string | undefined
   onStarted: (id: number) => Promise<void>
   onOpen: (id: number) => void
+  onTried: () => Promise<void>
 }) {
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState(false)
@@ -38,6 +41,7 @@ export function ListScreen({ meetings, error, onStarted, onOpen }: {
         </Button>
         {startError && <ErrorNote>録音を始められませんでした。もう一度お試しください</ErrorNote>}
       </section>
+      {setup && <SetupSteps setup={setup} onTried={onTried} />}
       <section>
         <h2>これまでの会議</h2>
         {error && <ErrorNote>会議を読み込めませんでした。アプリを開き直してください</ErrorNote>}

@@ -1,0 +1,38 @@
+name: macOS installer
+description: Builds meeting-recorder.dmg and checks the app inside.
+runs:
+  using: composite
+  steps:
+    - run: cargo build --release --locked
+      shell: bash
+      env:
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+    - name: Collect what the app starts
+      run: |
+        mkdir -p "app/src-tauri/binaries/notices"
+        cp target/release/meeting-recorder "app/src-tauri/binaries/meeting-recorder-aarch64-apple-darwin"
+        cp -r LICENSE THIRD_PARTY_NOTICES.md licenses "app/src-tauri/binaries/notices/"
+        xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos26.0 macos/speech.swift -o "app/src-tauri/binaries/macos-speech-aarch64-apple-darwin"
+      shell: bash
+      env:
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+    - run: pnpm install --frozen-lockfile
+      working-directory: app
+      shell: bash
+    - run: pnpm tauri build --config src-tauri/installer.macos.json -- --locked
+      working-directory: app
+      shell: bash
+      env:
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+    - run: mv target/release/bundle/dmg/*.dmg meeting-recorder.dmg
+      shell: bash
+    - name: Check the app inside
+      run: |
+        hdiutil attach -nobrowse -mountpoint /tmp/dmg meeting-recorder.dmg
+        app="/tmp/dmg/Meeting Recorder.app"
+        codesign --verify --deep --strict "$app"
+        plutil -p "$app/Contents/Info.plist" | grep UsageDescription
+        "$app/Contents/MacOS/meeting-recorder" --version
+        test -x "$app/Contents/MacOS/macos-speech"
+        hdiutil detach /tmp/dmg
+      shell: bash

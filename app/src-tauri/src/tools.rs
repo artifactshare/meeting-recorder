@@ -16,18 +16,41 @@ pub struct Speech {
     pub models: PathBuf,
 }
 
-/// Starts a recording and returns once audio reaches the disk.
-pub fn record(library: &Library) -> Result<MeetingId> {
+/// Records for a moment, which makes macOS ask for its permissions, and tells whether the
+/// microphone delivers sound. Waits for as long as someone may take to answer. `trials` is a
+/// library of its own, so that the trial never shows up as a meeting.
+pub fn try_recording(trials: &Library) -> Result<bool> {
+    const PATIENCE: Duration = Duration::from_secs(30);
+    let id = record(trials, Some(PATIENCE))?;
+    let folder = trials.recording(id);
+    let mut heard = false;
+    while !heard {
+        std::thread::sleep(Duration::from_millis(200));
+        match folder.status()? {
+            Status::Recording { mic_level, .. } => heard = mic_level > 0.0,
+            _ => break,
+        }
+    }
+    folder.request_stop()?;
+    while matches!(folder.status()?, Status::Recording { .. }) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    trials.delete(id)?;
+    Ok(heard)
+}
+
+/// Starts a recording and returns once audio reaches the disk. It ends after `limit`, if any, even
+/// without the app.
+pub fn record(library: &Library, limit: Option<Duration>) -> Result<MeetingId> {
     let id = library.create()?;
     // Not a pipe: the recorder may outlive the app, and writing to a closed pipe would end it.
     let log = library.path(id).join("recorder.log");
-    let mut recorder = tool()?
-        .arg("record")
-        .arg("--out")
-        .arg(library.path(id))
-        .stderr(File::create(&log)?)
-        .spawn()
-        .context("cannot start the recorder")?;
+    let mut command = tool()?;
+    command.arg("record").arg("--out").arg(library.path(id));
+    if let Some(limit) = limit {
+        command.arg("--seconds").arg(limit.as_secs().to_string());
+    }
+    let mut recorder = command.stderr(File::create(&log)?).spawn().context("cannot start the recorder")?;
     loop {
         if matches!(library.recording(id).status()?, Status::Recording { .. }) {
             return Ok(id);

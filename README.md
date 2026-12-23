@@ -1,14 +1,32 @@
 # meeting-recorder
 
-**実験段階です。** まだ会議で使えるアプリではありません。いま入っているのは、手元の PC が「会議を録音しながら、その場で文字起こしする」負荷に耐えられるかを調べる計測キットです。
-
-最終的には、オンライン会議の音声を PC の中だけで文字起こしし、議事録づくりにつなげるアプリを目指しています。
+**実験段階です。** オンライン会議を録音し、PC の中だけで文字起こしするアプリです。将来は議事録づくりにつなげます。
 
 - 自分のマイクと、相手の音声（PC から出る音）を別々に録音します。イヤホンを使っていても録音できます。
 - 会議に Bot を参加させたり、画面共有を操作したりする必要はありません。
 - 音声認識も話者分離も PC の中で動きます。音声や文字起こしを外部に送りません。
 
+## アプリを試す
+
+| | 動く PC | インストーラー |
+| --- | --- | --- |
+| Windows | Windows 11 | [meeting-recorder-setup.exe](https://github.com/artifactshare/meeting-recorder/releases/download/preview/meeting-recorder-setup.exe) |
+| Mac | Apple シリコン、macOS 26 以降 | [meeting-recorder.dmg](https://github.com/artifactshare/meeting-recorder/releases/download/preview/meeting-recorder.dmg) |
+
+まだ署名していないので、最初に開くときに警告が出ます。
+
+- **Windows:** 「Windows によって PC が保護されました」と出たら、「詳細情報」から「実行」を選びます。
+- **Mac:** 一度開いて警告を閉じ、「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選びます。
+
+Windows では、初回に文字起こし用のデータを約 720 MB ダウンロードします。録音と文字起こしは次の場所に保存されます。アプリを削除しても残るので、不要になったらフォルダごと消してください。
+
+- Windows: `%LOCALAPPDATA%\com.artifactshare.meeting-recorder`
+- Mac: `~/Library/Application Support/com.artifactshare.meeting-recorder`
+
 ## PC を調べる
+
+手元の PC が、会議を録音しながらその場で文字起こしする負荷に耐えられるかを測るキットです。アプリを使うだけなら必要ありません。
+
 
 初回は約 1.7 GB をダウンロードします。計測は 3 分間で、その後の処理に 1〜数分かかります。計測中はサンプルの日本語音声がスピーカーから流れます。自分と相手が交互に話す会議を想定し、無音の間は文字起こしを休みます。
 

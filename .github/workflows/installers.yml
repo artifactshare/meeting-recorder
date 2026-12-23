@@ -1,0 +1,37 @@
+name: Installers
+
+# Publishes unsigned builds to try the app with. The preview release always holds the latest ones.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: installers
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: corepack enable
+      - uses: ./.github/actions/installer-windows
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload preview meeting-recorder-setup.exe --clobber
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: corepack enable
+      - uses: ./.github/actions/installer-macos
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload preview meeting-recorder.dmg --clobber

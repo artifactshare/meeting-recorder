@@ -2,6 +2,7 @@
 
 mod finisher;
 mod library;
+mod model;
 mod tools;
 
 use std::path::PathBuf;
@@ -14,12 +15,17 @@ use tauri::{Manager, RunEvent, State, WindowEvent};
 
 use crate::finisher::Finisher;
 use crate::library::{Library, Meeting, MeetingId, Notes};
+use crate::model::{Model, ModelState};
 use crate::tools::Speech;
 
 struct App {
     library: Library,
+    trials: Library,
     finisher: Finisher,
     speech: Speech,
+    model: Model,
+    /// Exists once the microphone was heard.
+    mic_heard: PathBuf,
     /// Held while a recording starts, so that a double click starts one.
     starting: Mutex<()>,
 }
@@ -48,6 +54,13 @@ struct Detail {
     audio: [PathBuf; 2],
 }
 
+/// What is left to do before the first transcript.
+#[derive(Serialize)]
+struct Setup {
+    model: ModelState,
+    mic_heard: bool,
+}
+
 type Answer<T> = Result<T, String>;
 
 fn text(error: anyhow::Error) -> String {
@@ -69,11 +82,30 @@ fn meetings(app: State<Arc<App>>) -> Answer<Vec<MeetingView>> {
 }
 
 #[tauri::command(async)]
+fn setup(app: State<Arc<App>>) -> Setup {
+    Setup { model: app.model.state(), mic_heard: app.mic_heard.exists() }
+}
+
+/// Answers whether the microphone delivers sound.
+#[tauri::command(async)]
+fn try_recording(app: State<Arc<App>>) -> Answer<bool> {
+    let _starting = app.starting.lock().unwrap();
+    let try_it = || -> anyhow::Result<bool> {
+        let heard = tools::try_recording(&app.trials)?;
+        if heard {
+            std::fs::write(&app.mic_heard, "")?;
+        }
+        Ok(heard)
+    };
+    try_it().map_err(text)
+}
+
+#[tauri::command(async)]
 fn start(app: State<Arc<App>>) -> Answer<MeetingId> {
     let _starting = app.starting.lock().unwrap();
     match app.active_recording().map_err(text)? {
         Some(id) => Ok(id),
-        None => tools::record(&app.library).map_err(text),
+        None => tools::record(&app.library, None).map_err(text),
     }
 }
 
@@ -115,18 +147,33 @@ fn delete(app: State<Arc<App>>, id: MeetingId) -> Answer<()> {
 fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            meetings, start, stop, notes, save_notes, detail, retry, delete
+            meetings,
+            setup,
+            try_recording,
+            start,
+            stop,
+            notes,
+            save_notes,
+            detail,
+            retry,
+            delete
         ])
         .setup(|tauri| {
             let data = tauri.path().app_local_data_dir()?;
+            let models = data.join("models");
             let app = Arc::new(App {
                 library: Library::new(data.join("meetings")),
+                trials: Library::new(data.join("trials")),
                 finisher: Finisher::default(),
-                speech: Speech { runtimes: data.join("runtimes"), models: data.join("models") },
+                model: Model::new(&models),
+                speech: Speech { runtimes: tauri.path().resource_dir()?.join("runtimes"), models },
+                mic_heard: data.join("mic-heard"),
                 starting: Mutex::new(()),
             });
             tauri.manage(app.clone());
-            std::thread::spawn(move || app.finisher.run(&app.library, &app.speech));
+            let downloader = app.clone();
+            std::thread::spawn(move || downloader.model.download());
+            std::thread::spawn(move || app.finisher.run(&app.library, &app.speech, &app.model));
             Ok(())
         })
         .on_window_event(|window, event| {

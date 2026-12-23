@@ -15,6 +15,11 @@ export type Meeting = {
   failure: string | null
 }
 
+export type Setup = {
+  model: { state: 'downloading' | 'waiting'; share: number } | { state: 'ready' }
+  mic_heard: boolean
+}
+
 export type Notes = { title: string; memo: string }
 
 export type Segment = { source: 'mic' | 'system'; start: number; end: number; text: string }
@@ -22,6 +27,9 @@ export type Segment = { source: 'mic' | 'system'; start: number; end: number; te
 export type Detail = { notes: Notes; segments: Segment[]; audio: [string, string] }
 
 export const listMeetings = () => invoke<Meeting[]>('meetings')
+export const loadSetup = () => invoke<Setup>('setup')
+/** Answers whether the microphone delivers sound. */
+export const tryRecording = () => invoke<boolean>('try_recording')
 export const startMeeting = () => invoke<number>('start')
 export const stopMeeting = (id: number) => invoke<void>('stop', { id })
 export const loadNotes = (id: number) => invoke<Notes>('notes', { id })

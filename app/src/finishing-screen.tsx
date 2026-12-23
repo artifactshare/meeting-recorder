@@ -2,8 +2,9 @@ import { type Meeting, retryTranscript } from './api'
 import { duration, titleOf } from './format'
 import { Button, TopBar } from './parts'
 
-export function FinishingScreen({ meeting, onBack, onRetried }: {
+export function FinishingScreen({ meeting, modelReady, onBack, onRetried }: {
   meeting: Meeting
+  modelReady: boolean
   onBack: () => void
   onRetried: () => Promise<void>
 }) {
@@ -35,7 +36,9 @@ export function FinishingScreen({ meeting, onBack, onRetried }: {
         ) : meeting.status.state !== 'transcribing' ? (
           <>
             <h1>文字起こしの順番を待っています</h1>
-            <p>録音は保存できています。前の会議が終わりしだい、自動で始めます。</p>
+            <p>
+              録音は保存できています。{modelReady ? '前の会議が終わりしだい' : '文字起こしの準備が終わりしだい'}、自動で始めます。
+            </p>
           </>
         ) : (
           <>

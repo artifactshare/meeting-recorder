@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 
-# One job for each system, and none on main, because macOS machines are scarce.
+# One job for each system builds the installer too, and none runs on main, because macOS machines are scarce.
 jobs:
   test:
     strategy:
@@ -40,3 +40,7 @@ jobs:
           $source = Get-Content -Raw -Encoding UTF8 scripts/check.ps1
           [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$errors) | Out-Null
           if ($errors) { $errors; exit 1 }
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/installer-windows
+      - if: runner.os == 'macOS'
+        uses: ./.github/actions/installer-macos
