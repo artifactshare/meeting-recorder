@@ -1,5 +1,11 @@
 name: macOS installer
 description: Builds meeting-recorder.dmg and checks the app inside.
+inputs:
+  release:
+    description: Settings of a release for `tauri build --config`. Without them, the app cannot be updated to this build.
+    default: "{}"
+  signing-key:
+    description: The private key by which installed apps recognize an update.
 runs:
   using: composite
   steps:
@@ -23,10 +29,13 @@ runs:
       shell: bash
     - run: scripts/notices.sh
       shell: bash
-    - run: pnpm tauri build --config src-tauri/installer.macos.json -- --locked
+    - run: pnpm tauri build --config src-tauri/installer.macos.json --config "$RELEASE" -- --locked
       working-directory: app
       shell: bash
       env:
+        RELEASE: ${{ inputs.release }}
+        TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.signing-key }}
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         MACOSX_DEPLOYMENT_TARGET: "26.0"
     - run: mv target/release/bundle/dmg/*.dmg meeting-recorder.dmg
       shell: bash

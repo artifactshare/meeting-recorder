@@ -4,6 +4,7 @@ import { type Meeting, type Setup, startMeeting } from './api'
 import { duration, startedAt, titleOf } from './format'
 import { Button, ErrorNote } from './parts'
 import { SetupSteps } from './setup-steps'
+import { UpdateNotice } from './update-notice'
 
 export function ListScreen({ meetings, setup, error, onStarted, onOpen, onTried }: {
   meetings: Meeting[] | undefined
@@ -41,6 +42,7 @@ export function ListScreen({ meetings, setup, error, onStarted, onOpen, onTried 
         </Button>
         {startError && <ErrorNote>録音を始められませんでした。もう一度お試しください</ErrorNote>}
       </section>
+      {setup?.update_ready && <UpdateNotice />}
       {setup && <SetupSteps setup={setup} onTried={onTried} />}
       <section>
         <h2>これまでの会議</h2>

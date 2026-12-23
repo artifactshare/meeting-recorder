@@ -27,6 +27,7 @@ struct State {
     running: Option<Running>,
     /// Why the last try failed. The next one waits for the user or a restart of the app.
     failures: HashMap<MeetingId, String>,
+    paused: bool,
 }
 
 struct Running {
@@ -48,6 +49,9 @@ impl Finisher {
 
     fn tick(&self, library: &Library, speech: &Speech, model: &Model) -> Result<()> {
         let mut state = self.state.lock().unwrap();
+        if state.paused {
+            return Ok(());
+        }
         let meetings = library.meetings()?;
         let model_ready = model.state() == ModelState::Ready;
         let recording = meetings.iter().any(|m| matches!(m.status, Status::Recording { .. }));
@@ -102,6 +106,21 @@ impl Finisher {
 
     pub fn retry(&self, id: MeetingId) {
         self.state.lock().unwrap().failures.remove(&id);
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.state.lock().unwrap().running.is_none()
+    }
+
+    /// Starts nothing more until `resume`. Answers false when a transcription is under way.
+    pub fn pause(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        state.paused = state.running.is_none();
+        state.paused
+    }
+
+    pub fn resume(&self) {
+        self.state.lock().unwrap().paused = false;
     }
 
     pub fn stop(&self) {

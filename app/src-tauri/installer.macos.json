@@ -1,6 +1,6 @@
 {
   "bundle": {
-    "targets": ["dmg"],
+    "targets": ["app", "dmg"],
     "externalBin": ["binaries/meeting-recorder", "binaries/macos-speech"],
     "resources": { "binaries/notices/": "notices/" },
     "macOS": { "minimumSystemVersion": "26.0", "signingIdentity": "-", "hardenedRuntime": false }

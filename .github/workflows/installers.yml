@@ -1,6 +1,7 @@
 name: Installers
 
-# Publishes unsigned builds to try the app with. The preview release always holds the latest ones.
+# Publishes unsigned builds to try the app with. The preview release always holds the latest ones,
+# and installed apps update themselves from there.
 on:
   workflow_dispatch:
   push:
@@ -13,6 +14,16 @@ concurrency:
   group: installers
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  VERSION: 0.1.${{ github.run_number }}
+  RELEASE: '{ "version": "0.1.${{ github.run_number }}", "bundle": { "createUpdaterArtifacts": true } }'
+  DOWNLOADS: https://github.com/${{ github.repository }}/releases/download/preview
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -20,10 +31,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - run: corepack enable
+      - name: Keep the last release to update it later
+        run: |
+          mkdir last
+          if curl -fsSL -o last/update.json "$DOWNLOADS/update-windows.json"; then
+            curl -fsSL --retry 3 -o last/setup.exe "$DOWNLOADS/meeting-recorder-setup.exe"
+          fi
       - uses: ./.github/actions/installer-windows
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload preview meeting-recorder-setup.exe --clobber
+        with:
+          release: ${{ env.RELEASE }}
+          signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - name: Publish
+        run: |
+          gh release upload preview meeting-recorder-setup.exe --clobber
+          jq -n --arg version "$VERSION" --arg url "$DOWNLOADS/meeting-recorder-setup.exe" \
+            --rawfile signature target/release/bundle/nsis/*-setup.exe.sig \
+            '{ $version, platforms: { "windows-x86_64": { $url, $signature } } }' > update-windows.json
+          gh release upload preview update-windows.json --clobber
+      - name: Update the last release to this one
+        shell: pwsh
+        run: |
+          if (-not (Test-Path last/setup.exe)) { 'The last release cannot update itself.'; exit 0 }
+          Start-Process -Wait last/setup.exe /S
+          $app = "$env:LOCALAPPDATA/Meeting Recorder/meeting-recorder-app.exe"
+          "Before: $((Get-Item $app).VersionInfo.ProductVersion)"
+          Start-Process $app
+          ./scripts/press.ps1 更新する -Press
+          foreach ($i in 1..60) {
+            Start-Sleep 2
+            $version = (Get-Item $app -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+            if ($version -eq $env:VERSION -and (Get-Process meeting-recorder-app -ErrorAction SilentlyContinue)) {
+              "After: $version"
+              exit 0
+            }
+          }
+          throw "still $version"
 
   macos:
     runs-on: macos-latest
@@ -32,6 +74,14 @@ jobs:
       - run: rustup toolchain install
       - run: corepack enable
       - uses: ./.github/actions/installer-macos
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload preview meeting-recorder.dmg --clobber
+        with:
+          release: ${{ env.RELEASE }}
+          signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - name: Publish
+        run: |
+          mv target/release/bundle/macos/*.app.tar.gz meeting-recorder.app.tar.gz
+          jq -n --arg version "$VERSION" --arg url "$DOWNLOADS/meeting-recorder.app.tar.gz" \
+            --rawfile signature target/release/bundle/macos/*.app.tar.gz.sig \
+            '{ $version, platforms: { "darwin-aarch64": { $url, $signature } } }' > update-darwin.json
+          gh release upload preview meeting-recorder.dmg meeting-recorder.app.tar.gz --clobber
+          gh release upload preview update-darwin.json --clobber
