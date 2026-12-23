@@ -1,115 +1,37 @@
 name: Installers
 
-# Unsigned builds to try the app with. The preview release always holds the latest ones.
+# Publishes unsigned builds to try the app with. The preview release always holds the latest ones.
 on:
   workflow_dispatch:
   push:
     branches: [main]
-  pull_request:
-    paths: [.github/workflows/installers.yml, app/src-tauri/*.json, app/src-tauri/Info.plist]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: installers-${{ github.ref }}
+  group: installers
   cancel-in-progress: true
-
-defaults:
-  run:
-    shell: bash
-
-env:
-  RUNTIMES: https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1
-  BINARIES: app/src-tauri/binaries
 
 jobs:
   windows:
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - run: corepack enable
-      - run: cargo build --release --locked
-      - name: Collect what the app starts
-        run: |
-          mkdir -p "$BINARIES/runtimes" "$BINARIES/notices"
-          cp target/release/meeting-recorder.exe "$BINARIES/meeting-recorder-x86_64-pc-windows-msvc.exe"
-          cp -r LICENSE THIRD_PARTY_NOTICES.md licenses "$BINARIES/notices/"
-          while read -r sha256 device; do
-            name="nemo-speech-0.3.1-windows-x86_64-$device"
-            curl -fsSL --retry 3 -o "$name.zip" "$RUNTIMES/$name.zip"
-            echo "$sha256  $name.zip" | sha256sum -c
-            7z x -y "$name.zip" > /dev/null
-            rm -r "$name/share/doc"
-            mv "$name" "$BINARIES/runtimes/$device"
-          done <<'RUNTIMES'
-          18b422adc6866fcc0778c6505a5ea0bd5d4e10e4916cde6b8687b63ac25ae3c8 cpu
-          3427c6c73003fbb68faa6ff1c0a71adabf22a1814688da6bde05ed8a144a91ea vulkan
-          RUNTIMES
-      - run: pnpm install --frozen-lockfile
-        working-directory: app
-      - run: pnpm tauri build --config src-tauri/installer.windows.json -- --locked
-        working-directory: app
-      - run: mv target/release/bundle/nsis/*-setup.exe meeting-recorder-setup.exe
-      - name: Install it and transcribe the samples
-        shell: pwsh
-        run: |
-          Start-Process -Wait ./meeting-recorder-setup.exe /S
-          $app = "$env:LOCALAPPDATA/Meeting Recorder"
-          Get-ChildItem $app
-          $sha256, $url = (Select-String parakeet models.txt).Line -split ' '
-          New-Item -ItemType Directory models, meeting | Out-Null
-          curl.exe -fsSL --retry 3 -o "models/$(Split-Path $url -Leaf)" $url
-          Copy-Item samples/mic.wav meeting/mic.wav
-          Copy-Item samples/remote.wav meeting/system.wav
-          New-Item meeting/recording.lock | Out-Null
-          & "$app/meeting-recorder.exe" recover meeting
-          & "$app/meeting-recorder.exe" transcribe meeting --models models --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $running = Start-Process -PassThru "$app/meeting-recorder-app.exe"
-          Start-Sleep 10
-          if ($running.HasExited) { throw 'the app ended by itself' }
-          Stop-Process $running
-      - if: github.event_name != 'pull_request'
-        env:
+      - uses: ./.github/actions/installer-windows
+      - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload preview meeting-recorder-setup.exe --clobber
 
   macos:
     runs-on: macos-latest
-    permissions:
-      contents: write
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - run: corepack enable
-      - run: cargo build --release --locked
-      - name: Collect what the app starts
-        run: |
-          mkdir -p "$BINARIES/notices"
-          cp target/release/meeting-recorder "$BINARIES/meeting-recorder-aarch64-apple-darwin"
-          cp -r LICENSE THIRD_PARTY_NOTICES.md licenses "$BINARIES/notices/"
-          xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos26.0 macos/speech.swift -o "$BINARIES/macos-speech-aarch64-apple-darwin"
-      - run: pnpm install --frozen-lockfile
-        working-directory: app
-      - run: pnpm tauri build --config src-tauri/installer.macos.json -- --locked
-        working-directory: app
-      - run: mv target/release/bundle/dmg/*.dmg meeting-recorder.dmg
-      - name: Check the app inside
-        run: |
-          hdiutil attach -nobrowse -mountpoint /tmp/dmg meeting-recorder.dmg
-          app="/tmp/dmg/Meeting Recorder.app"
-          codesign --verify --deep --strict "$app"
-          plutil -p "$app/Contents/Info.plist" | grep UsageDescription
-          "$app/Contents/MacOS/meeting-recorder" --version
-          test -x "$app/Contents/MacOS/macos-speech"
-          hdiutil detach /tmp/dmg
-      - if: github.event_name != 'pull_request'
-        env:
+      - uses: ./.github/actions/installer-macos
+      - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload preview meeting-recorder.dmg --clobber
