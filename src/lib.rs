@@ -1,0 +1,13 @@
+//! The parts of the recorder that the command line and the app share.
+
+pub mod capture;
+pub mod check;
+pub mod folder;
+pub mod job;
+mod live;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod macos_speech;
+mod power;
+mod speech;
+mod track;
+pub mod transcript;

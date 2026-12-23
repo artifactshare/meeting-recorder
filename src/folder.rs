@@ -195,7 +195,7 @@ impl RecordingFolder {
         Ok(Session { folder: self, _lock: lock })
     }
 
-    fn recording(&self) -> Result<Option<Recording>> {
+    pub fn recording(&self) -> Result<Option<Recording>> {
         read_json(&self.record_path())
     }
 
@@ -257,7 +257,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 }
 
 /// Writes a file so that it is either absent or complete, even if the PC loses power.
-fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
     let partial = path.with_extension("partial");
     let mut file = File::create(&partial)?;
     file.write_all(bytes)?;

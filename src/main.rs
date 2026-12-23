@@ -1,22 +1,11 @@
-mod capture;
-mod check;
-mod folder;
-mod job;
-mod live;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod macos_speech;
-mod power;
-mod speech;
-mod track;
-mod transcript;
-
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use crate::folder::RecordingFolder;
-use crate::transcript::Engine;
+use meeting_recorder::folder::RecordingFolder;
+use meeting_recorder::transcript::{self, Engine};
+use meeting_recorder::{capture, check, job};
 
 #[derive(Parser)]
 #[command(version, about = "Records a meeting and checks whether this PC can transcribe it locally.")]
