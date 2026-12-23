@@ -52,11 +52,16 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path last/setup.exe)) { 'The last release cannot update itself.'; exit 0 }
+          # GitHub can serve the replaced file for a moment, and the app looks for updates only once an hour.
+          foreach ($i in 1..60) {
+            if ((curl.exe -fsSL "$env:DOWNLOADS/update-windows.json" | ConvertFrom-Json).version -eq $env:VERSION) { break }
+            Start-Sleep 5
+          }
           Start-Process -Wait last/setup.exe /S
           $app = "$env:LOCALAPPDATA/Meeting Recorder/meeting-recorder-app.exe"
           "Before: $((Get-Item $app).VersionInfo.ProductVersion)"
-          Start-Process $app
-          ./scripts/press.ps1 更新する -Press
+          Start-Process $app -RedirectStandardError errors.txt
+          try { ./scripts/press.ps1 更新する -Press } catch { Get-Content errors.txt; throw }
           foreach ($i in 1..60) {
             Start-Sleep 2
             $version = (Get-Item $app -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
