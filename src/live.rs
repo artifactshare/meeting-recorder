@@ -11,16 +11,23 @@ use anyhow::{Context, Result, bail};
 use libloading::Library;
 use serde::Serialize;
 
+use crate::speech::SpeechDetector;
 use crate::track::SAMPLE_RATE;
 
 /// The model sees this many 80 ms frames after the current one.
 const RIGHT_CONTEXT: i32 = 13;
-const CHUNK: usize = 1280 * (RIGHT_CONTEXT as usize + 1);
+pub const CHUNK: usize = 1280 * (RIGHT_CONTEXT as usize + 1);
+/// Length of one entry in the figures that show how a measurement developed.
+pub const PERIOD: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Debug)]
 pub struct LiveReport {
     pub load_seconds: f64,
     pub streams: Vec<StreamReport>,
+    /// For each stream, the share of the audio that held speech and went to the model.
+    pub transcribed_share: Vec<f64>,
+    /// The longest lag of any stream in each [`PERIOD`].
+    pub lag_max_by_period: Vec<f64>,
 }
 
 /// Lag is the time from the end of a spoken chunk to its text.
@@ -86,7 +93,11 @@ impl Recognizer {
         let mut recognizer = Self { api, handle, load_seconds: 0.0 };
         // The model file is read from disk on first use. Without this, the start of a meeting
         // waits for the disk.
-        recognizer.run(&[&[0.0; CHUNK]], Duration::from_secs(3))?;
+        let stream = recognizer.open_stream()?;
+        for _ in 0..3 {
+            recognizer.transcribe(&stream, &[0.0; CHUNK], &mut String::new())?;
+        }
+        drop(stream);
         recognizer.load_seconds = started.elapsed().as_secs_f64();
         Ok(recognizer)
     }
@@ -99,49 +110,96 @@ impl Recognizer {
                 .iter()
                 .map(|sample| scope.spawn(move || self.run_stream(sample, start, length)))
                 .collect();
-            workers.into_iter().map(|w| w.join().expect("stream thread panicked")).collect::<Result<_>>()
+            workers.into_iter().map(|w| w.join().expect("stream thread panicked")).collect::<Result<Vec<_>>>()
         })?;
-        Ok(LiveReport { load_seconds: self.load_seconds, streams })
+        let mut lag_max_by_period = vec![0.0f64; length.as_secs().div_ceil(PERIOD.as_secs()) as usize];
+        for (spoken, lag) in streams.iter().flat_map(|s| &s.lags) {
+            let period = (spoken / PERIOD.as_secs_f64()) as usize;
+            if let Some(max) = lag_max_by_period.get_mut(period) {
+                *max = max.max(*lag);
+            }
+        }
+        Ok(LiveReport {
+            load_seconds: self.load_seconds,
+            transcribed_share: streams.iter().map(|s| s.lags.len() as f64 / s.chunks as f64).collect(),
+            streams: streams
+                .into_iter()
+                .map(|s| {
+                    let lags = s.lags.into_iter().map(|(_, lag)| lag).collect::<Vec<_>>();
+                    StreamReport::new(lags.len(), lags, s.transcript)
+                })
+                .collect::<Result<_>>()?,
+            lag_max_by_period,
+        })
     }
 
-    fn run_stream(&self, sample: &[f32], start: Instant, length: Duration) -> Result<StreamReport> {
-        let api = &self.api;
-        let mut options = unsafe { (api.default_options)() };
-        options.language_code = c"ja-JP".as_ptr();
-        options.interim_results = true;
-        let mut stream = ptr::null_mut();
-        api.check(unsafe { (api.open)(self.handle, &options, &mut stream) })?;
-        let _close = Defer(|| unsafe { (api.close)(stream) });
-
+    /// Transcribes the chunks that hold speech and their neighbours. The model rests otherwise.
+    fn run_stream(&self, sample: &[f32], start: Instant, length: Duration) -> Result<Heard> {
+        let stream = self.open_stream()?;
         let mut audio = sample.iter().copied().cycle();
-        let mut lags = Vec::new();
-        let mut transcript = String::new();
+        let mut out = Heard { chunks: 0, lags: Vec::new(), transcript: String::new() };
+        let mut detector = SpeechDetector::default();
+        let mut skipped: Option<Vec<f32>> = None;
+        let mut was_speech = false;
         loop {
-            let spoken = Duration::from_secs_f64(((lags.len() + 1) * CHUNK) as f64 / SAMPLE_RATE as f64);
+            let spoken = Duration::from_secs_f64(((out.chunks + 1) * CHUNK) as f64 / SAMPLE_RATE as f64);
             if spoken > length {
                 break;
             }
+            out.chunks += 1;
             let chunk: Vec<f32> = audio.by_ref().take(CHUNK).collect();
             thread::sleep((start + spoken).saturating_duration_since(Instant::now()));
-            api.check(unsafe { (api.push)(stream, chunk.as_ptr(), CHUNK, SAMPLE_RATE as i32) })?;
-            // Decoding happens inside `next`, which returns null once it needs more audio.
-            loop {
-                let mut result = ptr::null_mut();
-                api.check(unsafe { (api.next)(stream, &mut result) })?;
-                if result.is_null() {
-                    break;
-                }
-                unsafe {
-                    if (api.alternatives)(result) > 0 {
-                        transcript = CStr::from_ptr((api.transcript)(result, 0)).to_string_lossy().into();
-                    }
-                    (api.free_result)(result);
-                }
+            let is_speech = detector.hears_speech(&chunk);
+            if is_speech && let Some(before) = skipped.take() {
+                self.transcribe(&stream, &before, &mut out.transcript)?;
             }
-            lags.push(start.elapsed().saturating_sub(spoken).as_secs_f64());
+            if is_speech || was_speech {
+                self.transcribe(&stream, &chunk, &mut out.transcript)?;
+                let lag = start.elapsed().saturating_sub(spoken);
+                out.lags.push((spoken.as_secs_f64(), lag.as_secs_f64()));
+            } else {
+                skipped = Some(chunk);
+            }
+            was_speech = is_speech;
         }
-        StreamReport::new(lags.len(), lags, transcript)
+        Ok(out)
     }
+
+    fn open_stream(&self) -> Result<Stream<'_>> {
+        let mut options = unsafe { (self.api.default_options)() };
+        options.language_code = c"ja-JP".as_ptr();
+        options.interim_results = true;
+        let mut handle = ptr::null_mut();
+        self.api.check(unsafe { (self.api.open)(self.handle, &options, &mut handle) })?;
+        Ok(Stream { api: &self.api, handle })
+    }
+
+    fn transcribe(&self, stream: &Stream, chunk: &[f32], transcript: &mut String) -> Result<()> {
+        let api = &self.api;
+        api.check(unsafe { (api.push)(stream.handle, chunk.as_ptr(), chunk.len(), SAMPLE_RATE as i32) })?;
+        // Decoding happens inside `next`, which returns null once it needs more audio.
+        loop {
+            let mut result = ptr::null_mut();
+            api.check(unsafe { (api.next)(stream.handle, &mut result) })?;
+            if result.is_null() {
+                return Ok(());
+            }
+            unsafe {
+                if (api.alternatives)(result) > 0 {
+                    *transcript = CStr::from_ptr((api.transcript)(result, 0)).to_string_lossy().into();
+                }
+                (api.free_result)(result);
+            }
+        }
+    }
+}
+
+/// What one stream produced.
+struct Heard {
+    chunks: usize,
+    /// When each transcribed chunk was spoken, and its lag.
+    lags: Vec<(f64, f64)>,
+    transcript: String,
 }
 
 impl Drop for Recognizer {
@@ -150,11 +208,14 @@ impl Drop for Recognizer {
     }
 }
 
-struct Defer<F: Fn()>(F);
+struct Stream<'a> {
+    api: &'a Api,
+    handle: *mut Opaque,
+}
 
-impl<F: Fn()> Drop for Defer<F> {
+impl Drop for Stream<'_> {
     fn drop(&mut self) {
-        (self.0)()
+        unsafe { (self.api.close)(self.handle) }
     }
 }
 
