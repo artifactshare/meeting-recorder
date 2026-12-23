@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { type Meeting, listMeetings } from './api'
+import { type Meeting, type Setup, listMeetings, loadSetup } from './api'
 import { FinishingScreen } from './finishing-screen'
 import { ListScreen } from './list-screen'
 import { RecordingScreen } from './recording-screen'
@@ -12,13 +12,16 @@ const POLL_MS = 1000
 
 export function App() {
   const [meetings, setMeetings] = useState<Meeting[]>()
+  const [setup, setSetup] = useState<Setup>()
   const [error, setError] = useState<string>()
   const [openId, setOpenId] = useState<number>()
   const recording = meetings?.find((m) => m.status.state === 'recording')
 
   const refresh = useCallback(async () => {
     try {
-      setMeetings(await listMeetings())
+      const [nextMeetings, nextSetup] = await Promise.all([listMeetings(), loadSetup()])
+      setMeetings(nextMeetings)
+      setSetup(nextSetup)
       setError(undefined)
     } catch (e) {
       setError(String(e))
@@ -41,7 +44,16 @@ export function App() {
   // A recording takes the screen, also after the app was restarted in the middle of it.
   const meeting = recording ?? meetings?.find((m) => m.id === openId)
   if (!meeting) {
-    return <ListScreen meetings={meetings} error={error} onStarted={open} onOpen={setOpenId} />
+    return (
+      <ListScreen
+        meetings={meetings}
+        setup={setup}
+        error={error}
+        onStarted={open}
+        onOpen={setOpenId}
+        onTried={refresh}
+      />
+    )
   }
   switch (meeting.status.state) {
     case 'recording':
@@ -56,6 +68,14 @@ export function App() {
     case 'transcribed':
       return <ReviewScreen key={meeting.id} meeting={meeting} onBack={back} />
     default:
-      return <FinishingScreen key={meeting.id} meeting={meeting} onBack={back} onRetried={refresh} />
+      return (
+        <FinishingScreen
+          key={meeting.id}
+          meeting={meeting}
+          modelReady={setup?.model.state === 'ready'}
+          onBack={back}
+          onRetried={refresh}
+        />
+      )
   }
 }

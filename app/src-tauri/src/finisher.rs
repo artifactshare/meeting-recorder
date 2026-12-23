@@ -10,6 +10,7 @@ use anyhow::Result;
 use meeting_recorder::folder::Status;
 
 use crate::library::{Library, Meeting, MeetingId};
+use crate::model::{Model, ModelState};
 use crate::tools::{self, Speech};
 
 const TICK: Duration = Duration::from_millis(500);
@@ -36,18 +37,19 @@ struct Running {
 
 impl Finisher {
     /// Runs for as long as the app.
-    pub fn run(&self, library: &Library, speech: &Speech) {
+    pub fn run(&self, library: &Library, speech: &Speech, model: &Model) {
         loop {
-            if let Err(error) = self.tick(library, speech) {
+            if let Err(error) = self.tick(library, speech, model) {
                 eprintln!("{error:#}");
             }
             std::thread::sleep(TICK);
         }
     }
 
-    fn tick(&self, library: &Library, speech: &Speech) -> Result<()> {
+    fn tick(&self, library: &Library, speech: &Speech, model: &Model) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         let meetings = library.meetings()?;
+        let model_ready = model.state() == ModelState::Ready;
         let recording = meetings.iter().any(|m| matches!(m.status, Status::Recording { .. }));
         if let Some(running) = &mut state.running {
             if recording {
@@ -73,7 +75,7 @@ impl Finisher {
             }
             let step = match status {
                 Status::Interrupted => library.recording(id).recover().map(drop),
-                Status::Recorded if !recording && state.running.is_none() => {
+                Status::Recorded if model_ready && !recording && state.running.is_none() => {
                     tools::transcribe(&library.path(id), speech).map(|transcriber| {
                         state.running = Some(Running { id, transcriber, since: Instant::now() });
                     })
