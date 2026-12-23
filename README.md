@@ -60,9 +60,10 @@ Rust の安定版が必要です。Linux では `libasound2-dev` も入れてく
 ```bash
 cargo test
 cargo run --release -- record --out results/audio   # 別の端末で stop results/audio を実行すると止まる
+cargo run --release -- transcribe results/audio --engine cpu=<NeMo-Speech.cpp のフォルダ> --models <モデルのフォルダ>
 ```
 
-Mac で macOS 標準の音声認識も測るときは、補助プログラムを同じフォルダに作ります。Xcode 26 以降が必要です。
+Mac で macOS 標準の音声認識を使うとき（`--engine macos`）や測るときは、補助プログラムを同じフォルダに作ります。Xcode 26 以降が必要です。
 
 ```bash
 xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6 macos/speech.swift -o target/release/macos-speech

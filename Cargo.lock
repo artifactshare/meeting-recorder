@@ -402,6 +402,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

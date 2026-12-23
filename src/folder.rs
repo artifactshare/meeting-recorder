@@ -7,18 +7,24 @@
 //! | `mic.wav`, `system.wav` | the audio, readable while it grows |
 //! | `stop` | someone asked the recorder to stop |
 //! | `record.json` | the recording is complete, and what happened during it |
+//! | `transcript.lock` | locked by the transcriber for as long as it runs |
+//! | `transcribing/` | its unfinished work |
+//! | `transcript.json` | the transcript is complete |
 
 use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::track::{self, Track, TrackStats};
+use crate::transcript::Transcript;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum Source {
     Mic,
     System,
@@ -55,16 +61,20 @@ pub enum Status {
     },
     /// The recorder died. [`RecordingFolder::recover`] completes the recording.
     Interrupted,
-    Finished {
-        recording: Recording,
+    /// The recording is complete, and nobody is transcribing it.
+    Recorded,
+    /// `progress` is the finished share, 0 to 1.
+    Transcribing {
+        progress: f64,
     },
+    Transcribed,
 }
 
 pub struct RecordingFolder {
     path: PathBuf,
 }
 
-/// Held by the one process that may write into the folder.
+/// Held by the one process that may write the recording.
 #[must_use]
 pub struct Session<'a> {
     folder: &'a RecordingFolder,
@@ -84,25 +94,33 @@ impl RecordingFolder {
     }
 
     pub fn status(&self) -> Result<Status> {
-        if let Some(recording) = self.recording()? {
-            return Ok(Status::Finished { recording });
-        }
-        let recording = match File::open(self.lock_path()) {
-            Ok(lock) => matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock)),
-            Err(_) => return Ok(Status::Empty),
-        };
-        if !recording {
-            // The recorder may have finished since the first look.
-            return Ok(match self.recording()? {
-                Some(recording) => Status::Finished { recording },
-                None => Status::Interrupted,
+        if is_locked(&self.lock_path()) && !self.record_path().exists() {
+            // The files appear just after the lock.
+            let read = |source| track::length_and_level(&self.audio(source)).unwrap_or_default();
+            let ((mic_seconds, mic_level), (system_seconds, system_level)) =
+                (read(Source::Mic), read(Source::System));
+            return Ok(Status::Recording {
+                seconds: mic_seconds.max(system_seconds),
+                mic_level,
+                system_level,
             });
         }
-        // The files appear just after the lock.
-        let read = |source| track::length_and_level(&self.audio(source)).unwrap_or_default();
-        let ((mic_seconds, mic_level), (system_seconds, system_level)) =
-            (read(Source::Mic), read(Source::System));
-        Ok(Status::Recording { seconds: mic_seconds.max(system_seconds), mic_level, system_level })
+        if is_locked(&self.transcript_lock_path()) && !self.transcript_path().exists() {
+            let progress = std::fs::read_to_string(self.progress_path()).ok();
+            let progress = progress.and_then(|text| text.parse().ok()).unwrap_or(0.0);
+            return Ok(Status::Transcribing { progress });
+        }
+        // Each program writes its file before it lets go of its lock, so an unlocked folder without
+        // the file means that the program died.
+        Ok(if self.transcript_path().exists() {
+            Status::Transcribed
+        } else if self.record_path().exists() {
+            Status::Recorded
+        } else if self.lock_path().exists() {
+            Status::Interrupted
+        } else {
+            Status::Empty
+        })
     }
 
     /// Asks the recorder to stop. It notices within a fraction of a second.
@@ -146,26 +164,47 @@ impl RecordingFolder {
         Ok(recording)
     }
 
+    /// Claims the transcript until the result is dropped.
+    pub fn lock_transcript(&self) -> Result<File> {
+        ensure!(self.record_path().exists(), "{} holds no complete recording", self.path.display());
+        lock(&self.transcript_lock_path())?
+            .with_context(|| format!("{} is being transcribed", self.path.display()))
+    }
+
+    pub fn transcript(&self) -> Result<Option<Transcript>> {
+        read_json(&self.transcript_path())
+    }
+
+    pub fn save_transcript(&self, transcript: &Transcript) -> Result<()> {
+        write_whole(&self.transcript_path(), &serde_json::to_vec_pretty(transcript)?)
+    }
+
+    /// Where the transcriber keeps work that is worthless once it stops.
+    pub fn scratch_path(&self) -> PathBuf {
+        self.path.join("transcribing")
+    }
+
+    /// Holds the finished share, 0 to 1.
+    pub fn progress_path(&self) -> PathBuf {
+        self.scratch_path().join("progress")
+    }
+
     fn lock(&self) -> Result<Session<'_>> {
-        // Windows does not lock a file that is open only for appending.
-        let lock = File::options().create(true).write(true).truncate(false).open(self.lock_path())?;
-        // `status` holds the lock for an instant. A recorder holds it for good.
-        for _ in 0..10 {
-            match lock.try_lock() {
-                Ok(()) => return Ok(Session { folder: self, _lock: lock }),
-                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
-                Err(TryLockError::Error(error)) => return Err(error.into()),
-            }
-        }
-        bail!("{} is being recorded", self.path.display())
+        let lock =
+            lock(&self.lock_path())?.with_context(|| format!("{} is being recorded", self.path.display()))?;
+        Ok(Session { folder: self, _lock: lock })
     }
 
     fn recording(&self) -> Result<Option<Recording>> {
-        match std::fs::read(self.record_path()) {
-            Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        read_json(&self.record_path())
+    }
+
+    fn transcript_lock_path(&self) -> PathBuf {
+        self.path.join("transcript.lock")
+    }
+
+    fn transcript_path(&self) -> PathBuf {
+        self.path.join("transcript.json")
     }
 
     fn lock_path(&self) -> PathBuf {
@@ -187,6 +226,33 @@ impl Session<'_> {
         write_whole(&self.folder.record_path(), &serde_json::to_vec_pretty(recording)?)?;
         let _ = std::fs::remove_file(self.folder.stop_path());
         Ok(())
+    }
+}
+
+fn is_locked(path: &Path) -> bool {
+    File::open(path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+/// `None` means that another program holds the lock.
+fn lock(path: &Path) -> Result<Option<File>> {
+    // Windows does not lock a file that is open only for appending.
+    let file = File::options().create(true).write(true).truncate(false).open(path)?;
+    // `is_locked` holds the lock for an instant. A recorder or a transcriber holds it for good.
+    for _ in 0..10 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+    Ok(None)
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match std::fs::read(path) {
+        Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -254,8 +320,27 @@ mod tests {
             assert!(recording.interrupted);
             assert_eq!(recording.mic.track.seconds, 1.0);
         }
-        assert!(matches!(folder.status().unwrap(), Status::Finished { .. }));
+        assert!(matches!(folder.status().unwrap(), Status::Recorded));
         assert_eq!(read_wav(&folder.audio(Source::Mic)).unwrap().len(), 16_000);
+    }
+
+    #[test]
+    fn a_transcriber_that_died_leaves_the_recording_ready_for_another_try() {
+        let Temp(folder) = &Temp::new("transcriber");
+        drop(folder.start().unwrap());
+        assert!(folder.lock_transcript().is_err());
+        folder.recover().unwrap();
+        let lock = folder.lock_transcript().unwrap();
+        std::fs::create_dir(folder.scratch_path()).unwrap();
+        std::fs::write(folder.progress_path(), "0.25").unwrap();
+        assert!(matches!(folder.status().unwrap(), Status::Transcribing { progress: 0.25 }));
+        assert!(folder.lock_transcript().is_err());
+        drop(lock);
+        assert!(matches!(folder.status().unwrap(), Status::Recorded));
+
+        let _lock = folder.lock_transcript().unwrap();
+        folder.save_transcript(&Transcript { engine: "cpu".into(), segments: Vec::new() }).unwrap();
+        assert!(matches!(folder.status().unwrap(), Status::Transcribed));
     }
 
     #[test]
