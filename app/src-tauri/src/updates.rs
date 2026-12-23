@@ -9,6 +9,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
 pub struct Updates {
@@ -34,10 +35,11 @@ impl Updates {
 
     async fn fetch(&self, tauri: &AppHandle) -> Result<()> {
         let updater = tauri.updater_builder().timeout(CHECK_TIMEOUT).build()?;
-        let Some(update) = updater.check().await? else { return Ok(()) };
+        let Some(mut update) = updater.check().await? else { return Ok(()) };
         if self.ready.lock().unwrap().as_ref().is_some_and(|ready| ready.update.version == update.version) {
             return Ok(());
         }
+        update.timeout = Some(DOWNLOAD_TIMEOUT);
         // This also checks the signature.
         let installer = update.download(|_, _| {}, || {}).await?;
         *self.ready.lock().unwrap() = Some(Ready { update, installer });
