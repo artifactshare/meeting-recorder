@@ -56,6 +56,11 @@ impl FromStr for Engine {
     }
 }
 
+/// The recognizers answer a noise or a cut-off breath with an empty text or a lone "。".
+fn says_something(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
+}
+
 impl Engine {
     fn name(&self) -> &str {
         match self {
@@ -91,7 +96,7 @@ pub fn transcribe(folder: &RecordingFolder, engines: &[Engine], models: &Path) -
     for engine in engines {
         match engine.transcribe(folder, models) {
             Ok(mut segments) => {
-                segments.retain(|segment| !segment.text.is_empty());
+                segments.retain(|segment| says_something(&segment.text));
                 segments.sort_by(|a, b| a.start.total_cmp(&b.start));
                 let transcript = Transcript { engine: engine.name().into(), segments };
                 folder.save_transcript(&transcript)?;
@@ -232,6 +237,12 @@ fn last_line(log: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_of_punctuation_says_nothing() {
+        assert!(["", "。", "、。", "…"].iter().all(|text| !says_something(text)));
+        assert!(["はい。", "ー1", "OK"].iter().all(|text| says_something(text)));
+    }
 
     #[test]
     fn an_engine_is_macos_or_a_device_with_its_runtime() {
