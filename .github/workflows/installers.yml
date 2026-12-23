@@ -52,16 +52,20 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path last/setup.exe)) { 'The last release cannot update itself.'; exit 0 }
-          # GitHub can serve the replaced file for a moment, and the app looks for updates only once an hour.
-          foreach ($i in 1..60) {
-            if ((curl.exe -fsSL "$env:DOWNLOADS/update-windows.json" | ConvertFrom-Json).version -eq $env:VERSION) { break }
-            Start-Sleep 5
-          }
           Start-Process -Wait last/setup.exe /S
           $app = "$env:LOCALAPPDATA/Meeting Recorder/meeting-recorder-app.exe"
           "Before: $((Get-Item $app).VersionInfo.ProductVersion)"
-          Start-Process $app -RedirectStandardError errors.txt
-          try { ./scripts/press.ps1 更新する -Press } catch { Get-Content errors.txt; throw }
+          # For some minutes after a release, GitHub can still answer with the previous one, and the
+          # app asks only when it starts and once an hour.
+          foreach ($try in 1..5) {
+            $running = Start-Process -PassThru $app -RedirectStandardError "errors-$try.txt"
+            try { ./scripts/press.ps1 更新する -Press; break } catch {
+              "Try ${try}: $_"
+              Get-Content "errors-$try.txt"
+              if ($try -eq 5) { throw }
+              Stop-Process -PassThru $running | Wait-Process
+            }
+          }
           foreach ($i in 1..60) {
             Start-Sleep 2
             $version = (Get-Item $app -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
