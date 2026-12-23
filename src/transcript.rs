@@ -77,10 +77,7 @@ impl Engine {
         let mut mic = read_wav(&folder.audio(Source::Mic))?;
         echo::remove(&mut mic, &system);
         match self {
-            Self::Macos => {
-                drop(system);
-                with_macos(folder, &work, mic)
-            }
+            Self::Macos => with_macos(folder, &work, mic, system),
             Self::Nemo { device, runtime } => with_nemo(folder, &work, runtime, device, models, mic, system),
         }
     }
@@ -181,23 +178,39 @@ fn with_nemo(
 }
 
 /// The recognizer of macOS finds the utterances by itself, so it gets the whole tracks.
-fn with_macos(folder: &RecordingFolder, Scratch(work): &Scratch, mic: Vec<f32>) -> Result<Vec<Segment>> {
+fn with_macos(
+    folder: &RecordingFolder,
+    Scratch(work): &Scratch,
+    mic: Vec<f32>,
+    system: Vec<f32>,
+) -> Result<Vec<Segment>> {
     let clean_mic = work.join("mic.wav");
     write_wav(&clean_mic, &mic)?;
-    drop(mic);
     let mut segments = Vec::new();
-    for (source, audio, progress) in
-        [(Source::Mic, clean_mic, "0"), (Source::System, folder.audio(Source::System), "0.5")]
+    for (source, audio, samples, progress) in
+        [(Source::Mic, clean_mic, mic, "0"), (Source::System, folder.audio(Source::System), system, "0.5")]
     {
         std::fs::write(folder.progress_path(), progress)?;
-        segments.extend(macos_speech::transcribe(&audio)?.into_iter().map(|phrase| Segment {
-            source,
-            start: phrase.start,
-            end: phrase.end,
-            text: phrase.text.trim().into(),
-        }));
+        for phrase in macos_speech::transcribe(&audio)? {
+            // It makes up a word now and then for complete silence.
+            if speech::is_silent(within(&samples, phrase.start, phrase.end)) {
+                continue;
+            }
+            segments.push(Segment {
+                source,
+                start: phrase.start,
+                end: phrase.end,
+                text: phrase.text.trim().into(),
+            });
+        }
     }
     Ok(segments)
+}
+
+/// The samples between two times in seconds, as far as there are any.
+fn within(samples: &[f32], start: f64, end: f64) -> &[f32] {
+    let at = |seconds: f64| ((seconds * SAMPLE_RATE as f64) as usize).min(samples.len());
+    &samples[at(start)..at(end).max(at(start))]
 }
 
 /// Stops the program when this one gives up on it.
@@ -237,6 +250,15 @@ fn last_line(log: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_phrase_with_sound_under_it_counts() {
+        let second = SAMPLE_RATE as usize;
+        let samples = [vec![0.0; second], vec![0.002; second]].concat();
+        assert!(speech::is_silent(within(&samples, 0.0, 1.0)));
+        assert!(!speech::is_silent(within(&samples, 0.5, 1.5)));
+        assert!(speech::is_silent(within(&samples, 2.0, 9.0)));
+    }
 
     #[test]
     fn a_text_of_punctuation_says_nothing() {

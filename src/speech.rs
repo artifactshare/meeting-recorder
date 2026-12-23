@@ -44,6 +44,11 @@ impl SpeechDetector {
     }
 }
 
+/// Whether `samples` hold nothing that could be speech, however quiet the room is.
+pub fn is_silent(samples: &[f32]) -> bool {
+    levels(samples).iter().filter(|level| **level > MIN_LEVEL).count() < MIN_LOUD_STEPS
+}
+
 /// The stretches of `samples` worth transcribing: chunks with speech and one chunk on either side,
 /// which keeps soft beginnings and endings.
 pub fn spoken_ranges(samples: &[f32], chunk: usize) -> Vec<Range<usize>> {
