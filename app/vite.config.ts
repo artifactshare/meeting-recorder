@@ -3,5 +3,6 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [react()],
+  build: { license: { fileName: 'licenses.md' } },
   server: { port: 5173, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
 })

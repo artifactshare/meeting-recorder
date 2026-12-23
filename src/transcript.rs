@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::folder::{RecordingFolder, Source};
 use crate::track::{SAMPLE_RATE, read_wav, write_wav};
-use crate::{macos_speech, speech};
+use crate::{echo, macos_speech, speech};
 
 pub const FINAL_MODEL: &str = "parakeet-tdt_ctc-0.6b-ja-dialogue-q8_0.gguf";
 /// How often the progress is written.
@@ -67,9 +67,16 @@ impl Engine {
     fn transcribe(&self, folder: &RecordingFolder, models: &Path) -> Result<Vec<Segment>> {
         // An earlier run may have died here.
         let work = Scratch::new(folder.scratch_path())?;
+        std::fs::write(folder.progress_path(), "0")?;
+        let system = read_wav(&folder.audio(Source::System))?;
+        let mut mic = read_wav(&folder.audio(Source::Mic))?;
+        echo::remove(&mut mic, &system);
         match self {
-            Self::Macos => with_macos(folder),
-            Self::Nemo { device, runtime } => with_nemo(folder, &work, runtime, device, models),
+            Self::Macos => {
+                drop(system);
+                with_macos(folder, &work, mic)
+            }
+            Self::Nemo { device, runtime } => with_nemo(folder, &work, runtime, device, models, mic, system),
         }
     }
 }
@@ -103,12 +110,13 @@ fn with_nemo(
     runtime: &Path,
     device: &str,
     models: &Path,
+    mic: Vec<f32>,
+    system: Vec<f32>,
 ) -> Result<Vec<Segment>> {
     let (pieces, texts, log) = (work.join("pieces"), work.join("texts"), work.join("log.txt"));
     std::fs::create_dir(&pieces)?;
     let mut utterances: Vec<(Source, Range<usize>)> = Vec::new();
-    for source in [Source::Mic, Source::System] {
-        let samples = read_wav(&folder.audio(source))?;
+    for (source, samples) in [(Source::Mic, mic), (Source::System, system)] {
         for range in speech::utterances(&samples) {
             let utterance = &samples[range.clone()];
             write_wav(&pieces.join(format!("{:06}.wav", utterances.len())), utterance)?;
@@ -168,11 +176,16 @@ fn with_nemo(
 }
 
 /// The recognizer of macOS finds the utterances by itself, so it gets the whole tracks.
-fn with_macos(folder: &RecordingFolder) -> Result<Vec<Segment>> {
+fn with_macos(folder: &RecordingFolder, Scratch(work): &Scratch, mic: Vec<f32>) -> Result<Vec<Segment>> {
+    let clean_mic = work.join("mic.wav");
+    write_wav(&clean_mic, &mic)?;
+    drop(mic);
     let mut segments = Vec::new();
-    for (source, progress) in [(Source::Mic, "0"), (Source::System, "0.5")] {
+    for (source, audio, progress) in
+        [(Source::Mic, clean_mic, "0"), (Source::System, folder.audio(Source::System), "0.5")]
+    {
         std::fs::write(folder.progress_path(), progress)?;
-        segments.extend(macos_speech::transcribe(&folder.audio(source))?.into_iter().map(|phrase| Segment {
+        segments.extend(macos_speech::transcribe(&audio)?.into_iter().map(|phrase| Segment {
             source,
             start: phrase.start,
             end: phrase.end,

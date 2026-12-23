@@ -28,7 +28,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - if: runner.os == 'Linux'
-        run: shellcheck scripts/check.sh
+        run: shellcheck scripts/*.sh
       - if: runner.os == 'macOS'
         run: |
           xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6 macos/speech.swift -o macos-speech
