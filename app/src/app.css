@@ -235,6 +235,22 @@ h3 {
   font-size: 0.9375rem;
   font-weight: 600;
 }
+.update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+.update > div {
+  flex: 1;
+}
+.update p {
+  color: var(--ink-soft);
+}
+.update .error-note {
+  flex-basis: 100%;
+  color: var(--danger-dark);
+}
 .setup {
   margin-top: 8px;
 }

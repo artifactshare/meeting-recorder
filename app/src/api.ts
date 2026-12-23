@@ -18,6 +18,8 @@ export type Meeting = {
 export type Setup = {
   model: { state: 'downloading' | 'waiting'; share: number } | { state: 'ready' }
   mic_heard: boolean
+  /** A newer version was downloaded, and nothing would be interrupted by it. */
+  update_ready: boolean
 }
 
 export type Notes = { title: string; memo: string }
@@ -30,6 +32,8 @@ export const listMeetings = () => invoke<Meeting[]>('meetings')
 export const loadSetup = () => invoke<Setup>('setup')
 /** Answers whether the microphone delivers sound. */
 export const tryRecording = () => invoke<boolean>('try_recording')
+/** Does not return when it worked, because the new version starts. */
+export const updateApp = () => invoke<void>('update')
 export const startMeeting = () => invoke<number>('start')
 export const stopMeeting = (id: number) => invoke<void>('stop', { id })
 export const loadNotes = (id: number) => invoke<Notes>('notes', { id })

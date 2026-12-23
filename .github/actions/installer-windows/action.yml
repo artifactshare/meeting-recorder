@@ -1,5 +1,11 @@
 name: Windows installer
 description: Builds meeting-recorder-setup.exe, installs it and transcribes the samples with it.
+inputs:
+  release:
+    description: Settings of a release for `tauri build --config`. Without them, the app cannot be updated to this build.
+    default: "{}"
+  signing-key:
+    description: The private key by which installed apps recognize an update.
 runs:
   using: composite
   steps:
@@ -29,9 +35,13 @@ runs:
       shell: bash
     - run: scripts/notices.sh
       shell: bash
-    - run: pnpm tauri build --config src-tauri/installer.windows.json -- --locked
+    - run: pnpm tauri build --config src-tauri/installer.windows.json --config "$RELEASE" -- --locked
       working-directory: app
       shell: bash
+      env:
+        RELEASE: ${{ inputs.release }}
+        TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.signing-key }}
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
     - run: mv target/release/bundle/nsis/*-setup.exe meeting-recorder-setup.exe
       shell: bash
     - name: Install it and transcribe the samples
@@ -49,7 +59,8 @@ runs:
         & "$app/meeting-recorder.exe" recover meeting
         & "$app/meeting-recorder.exe" transcribe meeting --models models --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu"
         if ($LASTEXITCODE -ne 0) { exit 1 }
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
         $running = Start-Process -PassThru "$app/meeting-recorder-app.exe"
-        Start-Sleep 10
-        if ($running.HasExited) { throw 'the app ended by itself' }
+        node scripts/window.mjs 録音を始める
+        if ($LASTEXITCODE -ne 0) { exit 1 }
         Stop-Process $running
