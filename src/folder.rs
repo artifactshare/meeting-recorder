@@ -147,7 +147,8 @@ impl RecordingFolder {
     }
 
     fn lock(&self) -> Result<Session<'_>> {
-        let lock = File::options().create(true).append(true).open(self.lock_path())?;
+        // Windows does not lock a file that is open only for appending.
+        let lock = File::options().create(true).write(true).truncate(false).open(self.lock_path())?;
         // `status` holds the lock for an instant. A recorder holds it for good.
         for _ in 0..10 {
             match lock.try_lock() {
