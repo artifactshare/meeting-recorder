@@ -59,8 +59,6 @@ runs:
         & "$app/meeting-recorder.exe" recover meeting
         & "$app/meeting-recorder.exe" transcribe meeting --models models --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu"
         if ($LASTEXITCODE -ne 0) { exit 1 }
-        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
         $running = Start-Process -PassThru "$app/meeting-recorder-app.exe"
-        node scripts/window.mjs 録音を始める
-        if ($LASTEXITCODE -ne 0) { exit 1 }
+        ./scripts/press.ps1 録音を始める
         Stop-Process $running

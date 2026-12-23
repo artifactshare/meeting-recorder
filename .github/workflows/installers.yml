@@ -55,10 +55,8 @@ jobs:
           Start-Process -Wait last/setup.exe /S
           $app = "$env:LOCALAPPDATA/Meeting Recorder/meeting-recorder-app.exe"
           "Before: $((Get-Item $app).VersionInfo.ProductVersion)"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
           Start-Process $app
-          node scripts/window.mjs 更新する --press
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./scripts/press.ps1 更新する -Press
           foreach ($i in 1..60) {
             Start-Sleep 2
             $version = (Get-Item $app -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
