@@ -3,7 +3,7 @@
 ## Source code
 
 - `src/track.rs` is based on the recording code of [Tingo](https://github.com/tancheng33/tingo) (MIT, `licenses/tingo.txt`).
-- The echo canceller is [sonora](https://github.com/dignifiedquire/sonora), a Rust port of the one in WebRTC (BSD-3-Clause, `licenses/sonora.txt`).
+- The Rust crates and npm packages built into the app are listed with their licences in `rust-crates.md` and `npm-packages.md`, which the installers put into the `notices` folder of the app.
 
 ## Sample audio
 

@@ -7,9 +7,8 @@ runs:
       shell: bash
     - name: Collect what the app starts
       run: |
-        mkdir -p "app/src-tauri/binaries/runtimes" "app/src-tauri/binaries/notices"
+        mkdir -p "app/src-tauri/binaries/runtimes"
         cp target/release/meeting-recorder.exe "app/src-tauri/binaries/meeting-recorder-x86_64-pc-windows-msvc.exe"
-        cp -r LICENSE THIRD_PARTY_NOTICES.md licenses "app/src-tauri/binaries/notices/"
         while read -r sha256 device; do
           name="nemo-speech-0.3.1-windows-x86_64-$device"
           curl -fsSL --retry 3 -o "$name.zip" "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/$name.zip"
@@ -25,6 +24,11 @@ runs:
     - run: pnpm install --frozen-lockfile
       working-directory: app
       shell: bash
+    - run: pnpm build
+      working-directory: app
+      shell: bash
+    - run: scripts/notices.sh
+      shell: bash
     - run: pnpm tauri build --config src-tauri/installer.windows.json -- --locked
       working-directory: app
       shell: bash
@@ -35,7 +39,7 @@ runs:
       run: |
         Start-Process -Wait ./meeting-recorder-setup.exe /S
         $app = "$env:LOCALAPPDATA/Meeting Recorder"
-        Get-ChildItem $app
+        Get-ChildItem $app, $app/notices
         $sha256, $url = (Select-String parakeet models.txt).Line -split ' '
         New-Item -ItemType Directory models, meeting | Out-Null
         curl.exe -fsSL --retry 3 -o "models/$(Split-Path $url -Leaf)" $url
