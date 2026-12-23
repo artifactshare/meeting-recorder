@@ -10,7 +10,7 @@
 
 ## PC を調べる
 
-初回は約 1.7 GB をダウンロードします。計測は 3 分間で、その後の処理に 1〜数分かかります。計測中はサンプルの日本語音声がスピーカーから流れます。
+初回は約 1.7 GB をダウンロードします。計測は 3 分間で、その後の処理に 1〜数分かかります。計測中はサンプルの日本語音声がスピーカーから流れます。自分と相手が交互に話す会議を想定し、無音の間は文字起こしを休みます。
 
 ### Windows 10 / 11
 
@@ -20,7 +20,7 @@ PowerShell を開いて、次の 1 行を実行してください。
 irm https://raw.githubusercontent.com/artifactshare/meeting-recorder/main/scripts/check.ps1 | iex
 ```
 
-内蔵 GPU で試すときは、先に `$env:MEETING_RECORDER_DEVICE = 'vulkan'` を実行します。
+内蔵 GPU で試すときは、先に `$env:MEETING_RECORDER_DEVICE = 'vulkan'` を実行します。`'cpu,vulkan'` にすると、CPU と内蔵 GPU を続けて測ります。計測の長さは `$env:MEETING_RECORDER_ARGS = '--seconds 600'` のように変えられます。
 
 ### Mac（Apple シリコン、macOS 14.6 以降）
 
@@ -37,7 +37,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/artifactshare/meeting-record
 | ファイル | 中身 |
 | --- | --- |
 | `summary.txt` | ○ と × の判定 |
-| `report.json` | 詳しい測定値。PC の型番と、使った音声機器の名前を含みます |
+| `report.json` | 詳しい測定値と、30 秒ごとの負荷と遅れ。PC の型番と、使った音声機器の名前を含みます |
 | `audio/`、`text/` | 録音した音声と、その文字起こし |
 
 `audio/` と `text/` には計測中のマイクの音が入ります。結果を人に渡すときは `summary.txt` と `report.json` だけにしてください。

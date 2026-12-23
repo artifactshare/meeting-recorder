@@ -4,6 +4,8 @@ mod live;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod macos_speech;
+mod power;
+mod speech;
 mod track;
 
 use std::path::PathBuf;
@@ -32,6 +34,13 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
+    // By default, the threads of the speech runtime keep a processor busy while they wait for each
+    // other. In real time that took a third of the CPU time, away from the meeting application.
+    #[cfg(windows)]
+    if std::env::var_os("OMP_WAIT_POLICY").is_none() {
+        // No other thread runs yet. The runtime and the programs started later read this.
+        unsafe { std::env::set_var("OMP_WAIT_POLICY", "PASSIVE") };
+    }
     match Cli::parse().command {
         Command::Record { out, seconds } => capture::record(&out, seconds),
         Command::Check(options) => check::run(&options),

@@ -2,6 +2,7 @@
 //! whether this PC keeps up.
 
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +13,9 @@ use serde::Serialize;
 use sysinfo::{ProcessesToUpdate, System};
 
 use crate::capture::{Recording, SourceReport, play_loop};
-use crate::live::{LiveReport, Recognizer, StreamReport};
+use crate::live::{CHUNK, LiveReport, PERIOD, Recognizer, StreamReport};
+use crate::power;
+use crate::speech::spoken_ranges;
 use crate::track::{SAMPLE_RATE, Track, read_wav, split_at_quiet_moments};
 
 /// Text that arrives later than this no longer follows the conversation.
@@ -21,6 +24,11 @@ const MAX_LAG_SECONDS: f64 = 3.0;
 const MAX_AFTER_RATIO: f64 = 0.5;
 /// Quieter than this, the recording holds no usable sound.
 const MIN_PEAK: f32 = 0.005;
+/// The two sides of the conversation take turns: the remote side talks for 18 of every 30 seconds,
+/// the user for 13, and both at once for the second in between.
+const TURNS: usize = 30;
+const REMOTE_TURN: Range<usize> = 0..18;
+const MIC_TURN: Range<usize> = 17..30;
 /// The recorder is already measured under the heavier load of the bundled models.
 #[cfg(target_os = "macos")]
 const MACOS_SPEECH_LIVE: Duration = Duration::from_secs(60);
@@ -72,23 +80,34 @@ enum MacosSpeech {
     Unavailable { reason: String },
 }
 
-/// Averages over the live part. `cpu_percent` covers the whole PC, other applications included.
+/// What the PC did during the live part. Shares are of all processors together.
 #[derive(Serialize)]
 struct Load {
+    /// The whole PC, other applications included.
     cpu_percent: f32,
+    /// Live transcription alone.
+    speech_cpu_percent: f32,
+    /// `cpu_percent` in each [`PERIOD`].
+    cpu_percent_by_period: Vec<f32>,
     speech_memory_gb: f64,
+    /// Whether the PC ran on its battery at any time. Unknown outside Windows.
+    on_battery: Option<bool>,
 }
 
 #[derive(Serialize)]
 struct AfterReport {
     transcription_seconds: f64,
+    /// The share of the two recordings that held speech.
+    transcribed_share: f64,
     diarization_seconds: f64,
 }
 
 pub fn run(options: &Options) -> Result<()> {
     let sample =
         |name: &str| read_wav(&options.samples.join(name)).with_context(|| format!("cannot read {name}"));
-    let (mic, remote) = (sample("mic.wav")?, sample("remote.wav")?);
+    let (mic_sample, remote_sample) = (sample("mic.wav")?, sample("remote.wav")?);
+    let mic = conversation(&mic_sample, options.seconds, MIC_TURN);
+    let remote = conversation(&remote_sample, options.seconds, REMOTE_TURN);
     let audio = options.out.join("audio");
     std::fs::create_dir_all(&audio)?;
     let length = Duration::from_secs(options.seconds);
@@ -99,8 +118,8 @@ pub fn run(options: &Options) -> Result<()> {
 
     println!("{} 秒間、会議中と同じ負荷をかけます…", options.seconds);
     let (live, during, recording) = if options.no_record {
-        write_looped(&audio.join("mic.wav"), &mic, options.seconds)?;
-        write_looped(&audio.join("system.wav"), &remote, options.seconds)?;
+        write_wav(&audio.join("mic.wav"), &mic)?;
+        write_wav(&audio.join("system.wav"), &remote)?;
         let (live, during) = measure(|| recognizer.run(&[&mic, &remote], length));
         (live?, during, None)
     } else {
@@ -120,7 +139,7 @@ pub fn run(options: &Options) -> Result<()> {
 
     println!("会議後の処理（清書と話者分離）を測っています…");
     let after = process_after(options, &audio)?;
-    let macos_speech = measure_macos_speech(options, &audio, &mic, &remote);
+    let macos_speech = measure_macos_speech(options, &audio, &mic_sample, &remote_sample);
 
     let system = System::new_all()?;
     let report = Report {
@@ -158,26 +177,47 @@ fn sample_load(done: &AtomicBool) -> Result<Load> {
     let mut system = System::new()?;
     system.refresh_cpu_usage();
     let own = sysinfo::get_current_pid().ok();
-    let (mut total, mut samples, mut memory) = (0.0, 0, 0);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
+    let (mut whole, mut speech) = (Vec::new(), Vec::new());
+    let (mut memory, mut on_battery) = (0, None);
     while !done.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_secs(1));
         system.refresh_cpu_usage();
-        total += system.global_cpu_usage();
-        samples += 1;
+        whole.push(system.global_cpu_usage());
         if let Some(pid) = own {
             system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-            memory = memory.max(system.process(pid).map_or(0, |p| p.memory()));
+            if let Some(process) = system.process(pid) {
+                memory = memory.max(process.memory());
+                speech.push(process.cpu_usage() / cores);
+            }
         }
+        on_battery = on_battery.max(power::on_battery());
     }
-    Ok(Load { cpu_percent: total / samples.max(1) as f32, speech_memory_gb: gigabytes(memory) })
+    Ok(Load {
+        cpu_percent: mean(&whole),
+        speech_cpu_percent: mean(&speech),
+        cpu_percent_by_period: whole.chunks(PERIOD.as_secs() as usize).map(mean).collect(),
+        speech_memory_gb: gigabytes(memory),
+        on_battery,
+    })
+}
+
+fn mean(values: &[f32]) -> f32 {
+    values.iter().sum::<f32>() / values.len().max(1) as f32
 }
 
 fn process_after(options: &Options, audio: &Path) -> Result<AfterReport> {
     let text = options.out.join("text");
-    let mut transcription_seconds = 0.0;
+    let (mut transcription_seconds, mut spoken, mut recorded) = (0.0, 0, 0);
     for track in ["mic", "system"] {
-        transcription_seconds += transcribe(options, &audio.join(format!("{track}.wav")), &text.join(track))?;
+        let samples = read_wav(&audio.join(format!("{track}.wav")))?;
+        let ranges = spoken_ranges(&samples, CHUNK);
+        spoken += ranges.iter().map(Range::len).sum::<usize>();
+        recorded += samples.len();
+        let pieces = ranges.into_iter().flat_map(|range| split_at_quiet_moments(&samples[range]));
+        transcription_seconds += transcribe(options, pieces, &text.join(track))?;
     }
+    let transcribed_share = spoken as f64 / recorded.max(1) as f64;
     // Only the remote side holds several speakers. The microphone track is the user.
     let diarization_seconds = run_tool(
         options,
@@ -189,7 +229,7 @@ fn process_after(options: &Options, audio: &Path) -> Result<AfterReport> {
             .args(["--preset", "v3-offline", "--format", "rttm", "--force", "--output"])
             .arg(text.join("system.rttm")),
     )?;
-    Ok(AfterReport { transcription_seconds, diarization_seconds })
+    Ok(AfterReport { transcription_seconds, transcribed_share, diarization_seconds })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -224,14 +264,20 @@ fn measure_macos_speech(options: &Options, audio: &Path, mic: &[f32], remote: &[
     Some(run().unwrap_or_else(|error| MacosSpeech::Unavailable { reason: format!("{error:#}") }))
 }
 
-/// Writes the text of each piece of the track into `out`, then joins them next to it.
-fn transcribe(options: &Options, track: &Path, out: &Path) -> Result<f64> {
+/// Writes the text of each piece of a track into `out`, then joins them next to it.
+fn transcribe<'a>(options: &Options, samples: impl Iterator<Item = &'a [f32]>, out: &Path) -> Result<f64> {
     let started = Instant::now();
     let pieces = out.with_extension("pieces");
     std::fs::create_dir_all(&pieces)?;
-    let samples = read_wav(track)?;
-    for (i, piece) in split_at_quiet_moments(&samples).into_iter().enumerate() {
-        write_wav(&pieces.join(format!("{i:04}.wav")), piece)?;
+    let mut count = 0;
+    for piece in samples {
+        write_wav(&pieces.join(format!("{count:04}.wav")), piece)?;
+        count += 1;
+    }
+    if count == 0 {
+        std::fs::write(out.with_extension("txt"), "")?;
+        std::fs::remove_dir_all(&pieces)?;
+        return Ok(0.0);
     }
     run_tool(
         options,
@@ -265,10 +311,11 @@ fn run_tool(options: &Options, command: &mut Command) -> Result<f64> {
     Ok(started.elapsed().as_secs_f64())
 }
 
-fn write_looped(path: &Path, samples: &[f32], seconds: u64) -> Result<()> {
-    let looped: Vec<f32> =
-        samples.iter().copied().cycle().take((seconds * SAMPLE_RATE as u64) as usize).collect();
-    write_wav(path, &looped)
+/// One side of a conversation: `sample` in a loop, silent outside its turn.
+fn conversation(sample: &[f32], seconds: u64, turn: Range<usize>) -> Vec<f32> {
+    let second = SAMPLE_RATE as usize;
+    let samples = sample.iter().copied().cycle().take(seconds as usize * second);
+    samples.enumerate().map(|(i, s)| if turn.contains(&(i / second % TURNS)) { s } else { 0.0 }).collect()
 }
 
 fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
@@ -314,8 +361,11 @@ fn summarize(report: &Report) -> String {
     );
     let _ = writeln!(
         out,
-        "  測定中の PC 全体の CPU 使用率 {:.0}%、音声認識のメモリ {:.1} GB",
-        report.during.cpu_percent, report.during.speech_memory_gb
+        "  測定中の CPU 使用率: PC 全体 {:.0}%、うち文字起こし {:.0}%。音声認識のメモリ {:.1} GB{}",
+        report.during.cpu_percent,
+        report.during.speech_cpu_percent,
+        report.during.speech_memory_gb,
+        if report.during.on_battery == Some(true) { "。バッテリー駆動" } else { "" }
     );
     match &report.macos_speech {
         None => {}
