@@ -1,0 +1,21 @@
+name: Probe
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - shell: pwsh
+        run: |
+          curl.exe -fsSL -o s.exe https://github.com/artifactshare/meeting-recorder/releases/download/preview/meeting-recorder-setup.exe
+          Start-Process -Wait ./s.exe /S
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          Start-Process "$env:LOCALAPPDATA/Meeting Recorder/meeting-recorder-app.exe"
+          Start-Sleep 15
+          Get-CimInstance Win32_Process | Where-Object Name -match 'webview|meeting' | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)".Substring(0, [Math]::Min(900, "$($_.ProcessId) $($_.Name) $($_.CommandLine)".Length)) }
+          netstat -ano | Select-String 9222
+          curl.exe -s http://127.0.0.1:9222/json
+          node scripts/window.mjs 録音を始める
