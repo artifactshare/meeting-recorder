@@ -48,6 +48,7 @@ if [ -n "${CI:-}" ]; then
 fi
 
 echo "マイクとシステム音声の録音を許可するか聞かれたら、許可してください。"
+rm -rf "$dir/permission"
 launch record --seconds 10 --out "$dir/permission"
 read -r -p "許可したら Enter を押してください。3 分ほどの計測を始めます。" </dev/tty
 launch "${args[@]}"

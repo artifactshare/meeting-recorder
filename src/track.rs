@@ -1,7 +1,7 @@
 //! A 16 kHz mono WAV file that grows while the meeting runs.
 
 use std::fs::File;
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -85,6 +85,11 @@ impl Track {
         Ok(())
     }
 
+    /// Hands the audio so far to the operating system, where other programs can read it.
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+
     /// Writes the current length into the header, so that a crash leaves a playable file.
     pub fn checkpoint(&mut self) -> io::Result<()> {
         self.file.flush()?;
@@ -130,6 +135,39 @@ fn header(frames: u64) -> [u8; HEADER_BYTES as usize] {
     h[36..40].copy_from_slice(b"data");
     h[40..44].copy_from_slice(&data.to_le_bytes());
     h
+}
+
+/// Makes a file whose recorder died complete again: the header gets the length of the audio that
+/// reached the disk.
+pub fn repair(path: &Path) -> anyhow::Result<TrackStats> {
+    let mut file = File::options().read(true).write(true).open(path)?;
+    let frames = file.metadata()?.len().saturating_sub(HEADER_BYTES) / 2;
+    file.set_len(HEADER_BYTES + frames * 2)?;
+    file.write_all(&header(frames))?;
+    file.sync_data()?;
+    let samples = read_wav(path)?;
+    let first_audio = samples.iter().position(|s| *s != 0.0);
+    Ok(TrackStats {
+        seconds: frames as f64 / SAMPLE_RATE as f64,
+        first_audio_seconds: first_audio.map(|at| at as f64 / SAMPLE_RATE as f64),
+        gaps: 0,
+        gap_seconds: 0.0,
+        peak: samples.iter().fold(0.0, |peak, s| s.abs().max(peak)),
+    })
+}
+
+/// Seconds of audio in a file that may still be growing, and the level of its last tenth of a
+/// second (root mean square, 0 to 1).
+pub fn length_and_level(path: &Path) -> io::Result<(f64, f32)> {
+    const TAIL: u64 = SAMPLE_RATE as u64 / 10;
+    let mut file = File::open(path)?;
+    let frames = file.metadata()?.len().saturating_sub(HEADER_BYTES) / 2;
+    file.seek(SeekFrom::Start(HEADER_BYTES + frames.saturating_sub(TAIL) * 2))?;
+    let mut bytes = Vec::new();
+    io::Read::take(file, TAIL * 2).read_to_end(&mut bytes)?;
+    let samples = bytes.as_chunks().0;
+    let power: f32 = samples.iter().map(|b| (i16::from_le_bytes(*b) as f32 / 32768.0).powi(2)).sum();
+    Ok((frames as f64 / SAMPLE_RATE as f64, (power / samples.len().max(1) as f32).sqrt()))
 }
 
 /// Reads a WAV file written by [`Track`], or any 16 kHz mono 16-bit file with a plain header.

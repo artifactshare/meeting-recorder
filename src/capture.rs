@@ -4,7 +4,6 @@
 //! on Windows, a Core Audio process tap on macOS 14.6 and later. Neither needs a virtual device or
 //! screen recording permission.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -13,35 +12,17 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamInstant};
-use serde::{Deserialize, Serialize};
 
-use crate::track::{Resampler, SAMPLE_RATE, Track, TrackStats};
+use crate::folder::{Recording, RecordingFolder, Source, SourceReport};
+use crate::track::{Resampler, SAMPLE_RATE, Track};
 
 /// Silence is written only this far behind the clock, so that a late packet still finds its place.
 const SETTLE: Duration = Duration::from_secs(1);
 const CHECKPOINT: Duration = Duration::from_secs(5);
+/// How often new audio reaches the files, where the app reads the levels, and how often a request
+/// to stop is noticed.
+const FLUSH: Duration = Duration::from_millis(200);
 const DEVICE_POLL: Duration = Duration::from_secs(2);
-
-#[derive(Clone, Copy, PartialEq)]
-enum Source {
-    Mic,
-    System,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct Recording {
-    pub mic: SourceReport,
-    pub system: SourceReport,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct SourceReport {
-    /// Every device used, in order. More than one means the default device changed.
-    pub devices: Vec<String>,
-    pub errors: Vec<String>,
-    #[serde(flatten)]
-    pub track: TrackStats,
-}
 
 /// Mono samples at the device rate, with the time of the first one since the recording started.
 struct Packet {
@@ -65,17 +46,24 @@ struct Recorder {
     errors: Vec<String>,
 }
 
-pub fn record(out: &Path, seconds: u64) -> Result<()> {
-    std::fs::create_dir_all(out)?;
+/// Records until someone asks the folder to stop, or for `limit`.
+pub fn record(folder: &RecordingFolder, limit: Option<Duration>) -> Result<Recording> {
+    let session = folder.start()?;
     let host = cpal::default_host();
     let start = Instant::now();
-    let mut mic = Recorder::new(Source::Mic, &out.join("mic.wav"))?;
-    let mut system = Recorder::new(Source::System, &out.join("system.wav"))?;
-    let end = Duration::from_secs(seconds);
+    let mut mic = Recorder::new(Source::Mic, folder)?;
+    let mut system = Recorder::new(Source::System, folder)?;
     let mut next_poll = Duration::ZERO;
+    let mut next_flush = FLUSH;
     let mut next_checkpoint = CHECKPOINT;
-    while start.elapsed() < end {
+    let end = loop {
         let now = start.elapsed();
+        if let Some(limit) = limit.filter(|limit| now >= *limit) {
+            break limit;
+        }
+        if now >= next_flush && folder.stop_requested() {
+            break now;
+        }
         for recorder in [&mut mic, &mut system] {
             if now >= next_poll {
                 recorder.follow_default_device(&host, start);
@@ -84,25 +72,28 @@ pub fn record(out: &Path, seconds: u64) -> Result<()> {
             recorder.track.pad_to(frame_at(now.saturating_sub(SETTLE)))?;
             if now >= next_checkpoint {
                 recorder.track.checkpoint()?;
+            } else if now >= next_flush {
+                recorder.track.flush()?;
             }
         }
-        if now >= next_poll {
-            next_poll = now + DEVICE_POLL;
-        }
-        if now >= next_checkpoint {
-            next_checkpoint = now + CHECKPOINT;
+        for (next, period) in
+            [(&mut next_poll, DEVICE_POLL), (&mut next_flush, FLUSH), (&mut next_checkpoint, CHECKPOINT)]
+        {
+            if now >= *next {
+                *next = now + period;
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
-    let report = Recording { mic: mic.finish(end)?, system: system.finish(end)? };
-    std::fs::write(out.join("record.json"), serde_json::to_string_pretty(&report)?)?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(())
+    };
+    let recording = Recording { interrupted: false, mic: mic.finish(end)?, system: system.finish(end)? };
+    session.finish(&recording)?;
+    Ok(recording)
 }
 
 impl Recorder {
-    fn new(source: Source, path: &Path) -> Result<Self> {
-        let track = Track::create(path).with_context(|| format!("cannot write {}", path.display()))?;
+    fn new(source: Source, folder: &RecordingFolder) -> Result<Self> {
+        let path = folder.audio(source);
+        let track = Track::create(&path).with_context(|| format!("cannot write {}", path.display()))?;
         Ok(Self { source, track, device: None, devices: Vec::new(), errors: Vec::new() })
     }
 
