@@ -2,3 +2,7 @@
 /runtime
 /models
 /results
+/app/node_modules
+/app/dist
+/app/src-tauri/gen
+/app/src-tauri/binaries

@@ -63,6 +63,15 @@ cargo run --release -- record --out results/audio   # 別の端末で stop resul
 cargo run --release -- transcribe results/audio --engine cpu=<NeMo-Speech.cpp のフォルダ> --models <モデルのフォルダ>
 ```
 
+アプリの画面は `app/` にあります。Node.js と pnpm が必要です。録音と文字起こしは、同じフォルダに置いた `meeting-recorder` を起動して行います。
+
+```bash
+cd app
+pnpm install
+cargo build --workspace   # app/src-tauri と meeting-recorder を target/debug に作る
+pnpm tauri dev
+```
+
 Mac で macOS 標準の音声認識を使うとき（`--engine macos`）や測るときは、補助プログラムを同じフォルダに作ります。Xcode 26 以降が必要です。
 
 ```bash
