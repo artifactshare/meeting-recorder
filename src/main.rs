@@ -1,5 +1,6 @@
 mod capture;
 mod check;
+mod folder;
 mod live;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -9,8 +10,11 @@ mod speech;
 mod track;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+
+use crate::folder::RecordingFolder;
 
 #[derive(Parser)]
 #[command(version, about = "Records a meeting and checks whether this PC can transcribe it locally.")]
@@ -23,12 +27,19 @@ struct Cli {
 enum Command {
     /// Record the microphone and the system audio into two WAV files.
     Record {
-        /// Directory for mic.wav, system.wav and record.json.
+        /// A new folder for this recording.
         #[arg(long)]
         out: PathBuf,
-        #[arg(long, default_value_t = 60)]
-        seconds: u64,
+        /// Stop after this long. Without it, record until `stop`.
+        #[arg(long)]
+        seconds: Option<u64>,
     },
+    /// Ask the recorder of this folder to stop.
+    Stop { folder: PathBuf },
+    /// Print the state of the recording in this folder.
+    Status { folder: PathBuf },
+    /// Complete a recording whose recorder died.
+    Recover { folder: PathBuf },
     /// Record while transcribing the sample audio, then write a report.
     Check(check::Options),
 }
@@ -42,7 +53,17 @@ fn main() -> anyhow::Result<()> {
         unsafe { std::env::set_var("OMP_WAIT_POLICY", "PASSIVE") };
     }
     match Cli::parse().command {
-        Command::Record { out, seconds } => capture::record(&out, seconds),
+        Command::Record { out, seconds } => {
+            print(&capture::record(&RecordingFolder::new(out), seconds.map(Duration::from_secs))?)
+        }
+        Command::Stop { folder } => RecordingFolder::new(folder).request_stop(),
+        Command::Status { folder } => print(&RecordingFolder::new(folder).status()?),
+        Command::Recover { folder } => print(&RecordingFolder::new(folder).recover()?),
         Command::Check(options) => check::run(&options),
     }
+}
+
+fn print(value: &impl serde::Serialize) -> anyhow::Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
 }

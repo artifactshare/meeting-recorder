@@ -12,7 +12,8 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use sysinfo::{ProcessesToUpdate, System};
 
-use crate::capture::{Recording, SourceReport, play_loop};
+use crate::capture::play_loop;
+use crate::folder::{Recording, SourceReport};
 use crate::live::{CHUNK, LiveReport, PERIOD, Recognizer, StreamReport};
 use crate::power;
 use crate::speech::spoken_ranges;

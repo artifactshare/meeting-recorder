@@ -59,7 +59,7 @@ Rust の安定版が必要です。Linux では `libasound2-dev` も入れてく
 
 ```bash
 cargo test
-cargo run --release -- record --seconds 30 --out results/audio
+cargo run --release -- record --out results/audio   # 別の端末で stop results/audio を実行すると止まる
 ```
 
 Mac で macOS 標準の音声認識も測るときは、補助プログラムを同じフォルダに作ります。Xcode 26 以降が必要です。
