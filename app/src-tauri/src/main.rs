@@ -4,6 +4,7 @@ mod artifact_share;
 mod assistant;
 mod finisher;
 mod model;
+mod skill;
 mod tools;
 mod updates;
 
@@ -22,6 +23,7 @@ use crate::artifact_share::{ArtifactShare, SignIn};
 use crate::assistant::{Assistant, Desk, Work};
 use crate::finisher::Finisher;
 use crate::model::{ModelState, Models};
+use crate::skill::Skill;
 use crate::tools::Speech;
 use crate::updates::Updates;
 use meeting_recorder::library::{Library, Meeting, MeetingId, Minutes, Notes, SharedText};
@@ -261,6 +263,22 @@ fn minutes(app: State<Arc<App>>, id: MeetingId) -> Answer<MinutesView> {
     Ok(MinutesView { work, minutes: app.library.minutes(id).map_err(text)? })
 }
 
+/// Whether the AI agents on this PC can read the meetings.
+#[tauri::command(async)]
+fn agent_skill() -> Skill {
+    skill::state()
+}
+
+#[tauri::command(async)]
+fn install_agent_skill() -> Answer<()> {
+    skill::install().map_err(text)
+}
+
+#[tauri::command(async)]
+fn remove_agent_skill() -> Answer<()> {
+    skill::remove().map_err(text)
+}
+
 /// Opens a new chat in the browser with `prompt` in its input field.
 #[tauri::command(async)]
 fn ask_assistant(assistant: Assistant, prompt: String) -> Answer<()> {
@@ -306,7 +324,10 @@ fn main() {
             minutes,
             write_minutes,
             stop_minutes,
-            ask_assistant
+            ask_assistant,
+            agent_skill,
+            install_agent_skill,
+            remove_agent_skill
         ])
         .setup(|tauri| {
             let data = tauri.path().app_local_data_dir()?;
@@ -335,6 +356,10 @@ fn main() {
                 }),
                 starting: Mutex::new(()),
             });
+            app.library.prepare()?;
+            if let Err(error) = skill::refresh() {
+                eprintln!("cannot bring the skill for agents up to date: {error:#}");
+            }
             tauri.manage(app.clone());
             let downloader = app.clone();
             std::thread::spawn(move || downloader.models.download());

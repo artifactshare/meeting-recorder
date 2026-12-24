@@ -84,9 +84,14 @@ pub fn transcribe(folder: &Path, speech: &Speech) -> Result<Child> {
     command.stderr(Stdio::piped()).spawn().context("cannot start the transcriber")
 }
 
-fn tool() -> Result<Command> {
+/// The program next to the app.
+pub fn recorder() -> Result<PathBuf> {
     let name = if cfg!(windows) { "meeting-recorder.exe" } else { "meeting-recorder" };
-    let mut command = Command::new(std::env::current_exe()?.with_file_name(name));
+    Ok(std::env::current_exe()?.with_file_name(name))
+}
+
+fn tool() -> Result<Command> {
+    let mut command = Command::new(recorder()?);
     command.stdin(Stdio::null()).stdout(Stdio::null());
     hide_console(&mut command);
     Ok(command)

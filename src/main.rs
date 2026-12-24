@@ -1,10 +1,12 @@
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
+use meeting_recorder::document::{Clock, Document, Overview, Part};
 use meeting_recorder::folder::RecordingFolder;
-use meeting_recorder::library::{self, Library, MeetingId};
+use meeting_recorder::library::{Library, MeetingId};
 use meeting_recorder::transcript::{self, Diarizer, Engine};
 use meeting_recorder::{capture, check, job};
 
@@ -48,6 +50,9 @@ enum Command {
     },
     /// List the meetings of the app, newest first. Read one with `read`.
     Meetings {
+        /// Print JSON, for a program.
+        #[arg(long)]
+        json: bool,
         /// The folder of the meetings, if it is not the one of the installed app.
         #[arg(long)]
         library: Option<PathBuf>,
@@ -57,6 +62,18 @@ enum Command {
     Read {
         /// The `id` that `meetings` prints.
         id: MeetingId,
+        /// Print the minutes and the memo without the transcript.
+        #[arg(long)]
+        minutes: bool,
+        /// Print the transcript from this time on, such as 12:31 or 1:02:31.
+        #[arg(long, value_name = "TIME", conflicts_with = "minutes")]
+        from: Option<Clock>,
+        /// Print the transcript up to this time.
+        #[arg(long, value_name = "TIME", conflicts_with = "minutes")]
+        to: Option<Clock>,
+        /// Print the whole meeting as JSON, for a program.
+        #[arg(long, conflicts_with_all = ["minutes", "from", "to"])]
+        json: bool,
         /// The folder of the meetings, if it is not the one of the installed app.
         #[arg(long)]
         library: Option<PathBuf>,
@@ -85,21 +102,19 @@ fn main() -> anyhow::Result<()> {
             job::fail_without_a_dialog();
             print(&transcript::transcribe(&RecordingFolder::new(folder), &engines, &models, &speakers)?)
         }
-        Command::Meetings { library } => {
-            let entry = |meeting: library::Meeting| {
-                let started = library::started(meeting.id)?;
-                Ok(serde_json::json!({
-                    "id": meeting.id,
-                    "started": started,
-                    "seconds": meeting.seconds,
-                    "title": meeting.title,
-                    "status": meeting.status,
-                }))
-            };
-            let meetings = open(library)?.meetings()?;
-            print(&meetings.into_iter().map(entry).collect::<anyhow::Result<Vec<_>>>()?)
+        Command::Meetings { json, library } => {
+            let overview = Overview::read(&open(library)?)?;
+            if json { print(&overview.0) } else { write(&overview.to_string()) }
         }
-        Command::Read { id, library } => print(&open(library)?.document(id)?),
+        Command::Read { id, minutes, from, to, json, library } => {
+            let document = Document::read(&open(library)?, id)?;
+            let part = match (from, to) {
+                _ if minutes => Part::Minutes,
+                (None, None) => Part::All,
+                (from, to) => Part::Span(from.unwrap_or(Clock(0)), to.unwrap_or(document.end())),
+            };
+            if json { print(&document) } else { write(&document.text(&part)) }
+        }
         Command::Check(options) => check::run(&options),
     }
 }
@@ -109,6 +124,13 @@ fn open(library: Option<PathBuf>) -> anyhow::Result<Library> {
 }
 
 fn print(value: &impl serde::Serialize) -> anyhow::Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
+    write(&format!("{}\n", serde_json::to_string_pretty(value)?))
+}
+
+fn write(text: &str) -> anyhow::Result<()> {
+    match std::io::stdout().write_all(text.as_bytes()) {
+        // Whoever reads this, such as `head`, has enough.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        written => Ok(written?),
+    }
 }

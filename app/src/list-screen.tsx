@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { AgentSkillSection } from './agent-skill'
 import { type Meeting, type Setup, startMeeting } from './api'
 import { duration, startedAt, titleOf } from './format'
 import { Button, ErrorNote } from './parts'
@@ -63,6 +64,7 @@ export function ListScreen({ meetings, setup, error, onStarted, onOpen, onTried 
           ))}
         </ul>
       </section>
+      <AgentSkillSection />
     </main>
   )
 }
