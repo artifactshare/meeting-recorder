@@ -14,7 +14,7 @@ export function NewMeetingScreen({ setup, error, onStarted, onTried }: {
   setup: Setup | undefined
   /** The meetings could not be read. */
   error: boolean
-  onStarted: (id: number) => Promise<void>
+  onStarted: () => Promise<void>
   onTried: () => Promise<void>
 }) {
   const [starting, setStarting] = useState(false)
@@ -24,7 +24,8 @@ export function NewMeetingScreen({ setup, error, onStarted, onTried }: {
     setStarting(true)
     setStartError(false)
     try {
-      await onStarted(await startMeeting())
+      await startMeeting()
+      await onStarted()
     } catch (e) {
       console.error(e)
       setStartError(true)
@@ -47,6 +48,9 @@ export function NewMeetingScreen({ setup, error, onStarted, onTried }: {
           </Button>
           <ConsentButton size="large" />
         </div>
+        <p className="facts">
+          このアプリを開いておくと、Zoom、Teams、ブラウザの会議が始まったときに、録音するかを聞きます。会議が終わると、録音は自動で止まります
+        </p>
         {startError && <ErrorNote>録音を始められませんでした。もう一度お試しください</ErrorNote>}
         {error && <ErrorNote>会議を読み込めませんでした。アプリを開き直してください</ErrorNote>}
         {setup?.update_ready && <UpdateNotice />}

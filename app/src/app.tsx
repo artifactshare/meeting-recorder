@@ -22,6 +22,9 @@ export function App() {
     try {
       const [nextMeetings, nextSetup] = await Promise.all([listMeetings(), loadSetup()])
       setMeetings(nextMeetings)
+      // Comes up once the recording ends, whoever ends it.
+      const current = nextMeetings.find((m) => m.status.state === 'recording')
+      if (current) setOpenId(current.id)
       setSetup(nextSetup)
       setError(false)
     } catch (e) {
@@ -37,23 +40,18 @@ export function App() {
     return () => clearInterval(timer)
   }, [refresh, poll])
 
-  const open = async (id: number) => {
-    await refresh()
-    setOpenId(id)
-  }
   const leave = () => setOpenId(undefined)
 
   // A recording takes the screen, also after the app was restarted in the middle of it.
   if (recording?.status.state === 'recording') {
-    const { id, status } = recording
-    return <RecordingScreen key={id} meeting={recording} status={status} onStopping={() => setOpenId(id)} />
+    return <RecordingScreen key={recording.id} meeting={recording} status={recording.status} />
   }
   const meeting = meetings?.find((m) => m.id === openId)
   return (
     <>
       <Sidebar meetings={meetings ?? []} openId={meeting?.id} onOpen={setOpenId} />
       {!meeting ? (
-        <NewMeetingScreen setup={setup} error={error} onStarted={open} onTried={refresh} />
+        <NewMeetingScreen setup={setup} error={error} onStarted={refresh} onTried={refresh} />
       ) : meeting.status.state === 'transcribed' ? (
         <ReviewScreen
           key={meeting.id}

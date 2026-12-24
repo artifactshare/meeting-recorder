@@ -11,10 +11,9 @@ type Recording = Extract<Status, { state: 'recording' }>
 /** A working microphone always picks up some noise, so this long without any means a problem. */
 const SILENT_MIC_MS = 10_000
 
-export function RecordingScreen({ meeting, status, onStopping }: {
+export function RecordingScreen({ meeting, status }: {
   meeting: Meeting
   status: Recording
-  onStopping: () => void
 }) {
   const { notes, change, error } = useNotes(meeting.id)
   const [stopping, setStopping] = useState(false)
@@ -24,7 +23,6 @@ export function RecordingScreen({ meeting, status, onStopping }: {
   const stop = async () => {
     setStopping(true)
     setStopFailed(false)
-    onStopping()
     try {
       await stopMeeting(meeting.id)
     } catch (e) {

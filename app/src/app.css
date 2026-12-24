@@ -399,8 +399,11 @@ input[type='range']:disabled {
   padding-top: 24px;
   border-top: 1px solid var(--line);
 }
-.actions + .offer,
-.actions + .setup-steps {
+.new-meeting .facts {
+  margin-top: 16px;
+}
+.facts + .offer,
+.facts + .setup-steps {
   margin-top: 48px;
 }
 .offer {
@@ -824,6 +827,29 @@ summary + pre {
 }
 .minutes-document + .notice {
   margin-top: 32px;
+}
+
+.notice-window {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 18px 20px;
+  border: 1px solid var(--line-control);
+  background: var(--paper-raised);
+}
+.notice-window h1 {
+  font-size: 16px;
+}
+.notice-window p {
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+.notice-window .error-note {
+  color: var(--danger);
+}
+.notice-window .actions {
+  margin-top: auto;
 }
 
 .asked > .button {

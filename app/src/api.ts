@@ -57,6 +57,11 @@ export type MinutesView = {
   minutes: Minutes | null
 }
 
+/** What the small window over a meeting asks. */
+export type Notice = { kind: 'started'; app: 'zoom' | 'teams' | 'browser' } | { kind: 'ending' }
+
+export const loadNotice = () => invoke<Notice | null>('notice')
+export const answerNotice = (accept: boolean) => invoke<void>('answer_notice', { accept })
 export const listMeetings = () => invoke<Meeting[]>('meetings')
 export const loadSetup = () => invoke<Setup>('setup')
 /** Answers whether the microphone delivers sound. */

@@ -1,5 +1,6 @@
 //! The parts of the recorder that the command line and the app share.
 
+pub mod audio_use;
 pub mod capture;
 pub mod check;
 pub mod document;
