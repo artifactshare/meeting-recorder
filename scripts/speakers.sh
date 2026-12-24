@@ -15,7 +15,8 @@ add() { # name of the folder, name of the release, sha256, command to check it
     "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/$name.$archive"
   (cd "$work" && echo "$sha256  $name.$archive" | "$@")
   if [[ $archive == zip ]]; then
-    unzip -q "$work/$name.zip" -d "$work"
+    # The tar of Git for Windows cannot read a zip, but the one of Windows can.
+    "$SYSTEMROOT/System32/tar.exe" -xf "$work/$name.zip" -C "$work"
   else
     tar -xzf "$work/$name.tar.gz" -C "$work"
   fi
