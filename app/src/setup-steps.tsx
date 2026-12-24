@@ -9,7 +9,7 @@ export function SetupSteps({ setup, onTried }: { setup: Setup; onTried: () => Pr
   const { model, mic_heard } = setup
   if (model.state === 'ready' && mic_heard) return null
   return (
-    <section>
+    <section className="setup-steps">
       <h2>はじめに</h2>
       <ul className="setup">
         <Step name="録音の確認" done={mic_heard}>

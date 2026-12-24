@@ -4,14 +4,39 @@ const time = new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', minute: '2-digi
 const day = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric' })
 const year = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' })
 
-/** 今日 14:00 */
+const weekday = new Intl.DateTimeFormat('ja-JP', { weekday: 'short' })
+
+const dateOf = (id: number, now: Date) =>
+  (new Date(id).getFullYear() === now.getFullYear() ? day : year).format(id)
+
+/** 12月25日（金）10:00 */
 export function startedAt(id: number, now = new Date()): string {
-  const date = new Date(id)
-  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  const daysAgo = Math.round((midnight(now) - midnight(date)) / 86_400_000)
-  const sameYear = date.getFullYear() === now.getFullYear()
-  const name = ['今日', '昨日'][daysAgo] ?? (sameYear ? day : year).format(date)
-  return `${name} ${time.format(date)}`
+  return `${dateOf(id, now)}（${weekday.format(id)}）${time.format(id)}`
+}
+
+/** The meetings under the names of the times they are from. The newest comes first, as in `meetings`. */
+export function groups(meetings: Meeting[], now = new Date()): [string, Meeting[]][] {
+  const midnight = (daysAgo: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime()
+  // Weeks start on Monday.
+  const monday = (now.getDay() + 6) % 7
+  const starts: [string, number][] = [
+    ['今日', midnight(0)],
+    ['今週', midnight(monday)],
+    ['先週', midnight(monday + 7)],
+    ['それより前', -Infinity],
+  ]
+  const nameOf = ({ id }: Meeting) => starts.find(([, start]) => id >= start)?.[0]
+  return starts
+    .map(([name]): [string, Meeting[]] => [name, meetings.filter((meeting) => nameOf(meeting) === name)])
+    .filter(([, members]) => members.length > 0)
+}
+
+/** 10:00、31 分, or the day in place of the time. */
+export function listFacts({ id, seconds }: Meeting, now = new Date()): string {
+  const isToday = new Date(id).toDateString() === now.toDateString()
+  const when = isToday ? time.format(id) : dateOf(id, now)
+  return seconds === null ? when : `${when}、${duration(seconds)}`
 }
 
 export function titleOf(meeting: Pick<Meeting, 'id' | 'title'>): string {

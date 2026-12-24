@@ -1,18 +1,21 @@
-import { ArrowLeftIcon, CheckIcon, CopyIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { CheckIcon, CopyIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { type Notes, loadNotes, saveNotes } from './api'
+import { type Meeting, type Notes, loadNotes, saveNotes } from './api'
+import { titleOf } from './format'
 
-type Look = 'plain' | 'primary' | 'danger'
+type Look = 'plain' | 'primary' | 'danger' | 'ghost'
 
-export function Button({ look = 'plain', ...props }: ComponentProps<'button'> & { look?: Look }) {
-  return <button type="button" className={`button ${look}`} {...props} />
+export function Button({ look = 'plain', size, ...props }: ComponentProps<'button'> & { look?: Look; size?: 'large' | 'icon' }) {
+  return <button type="button" className={['button', look, size].filter(Boolean).join(' ')} {...props} />
 }
 
-export function CopyButton({ label, text, look, disabled }: {
+export function CopyButton({ label, text, look, size, disabled }: {
   label: string
   text: () => string
   look?: Look
+  /** `icon` shows no words, so the label becomes a hint. */
+  size?: 'large' | 'icon'
   disabled?: boolean
 }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -26,38 +29,43 @@ export function CopyButton({ label, text, look, disabled }: {
       () => setState('copied'),
       () => setState('failed'),
     )
+  const answers = { idle: label, copied: 'コピーしました', failed: 'コピーできません' }
+  const icons = { idle: <CopyIcon />, copied: <CheckIcon />, failed: <WarningCircleIcon /> }
+  if (size === 'icon') {
+    return (
+      <>
+        <Button look={look} size={size} aria-label={label} title={answers[state]} onClick={copy} disabled={disabled}>
+          {icons[state]}
+        </Button>
+        <span className={state === 'failed' ? 'attention' : 'hidden'} role="status">
+          {state !== 'idle' && answers[state]}
+        </span>
+      </>
+    )
+  }
   return (
-    <Button look={look} onClick={copy} disabled={disabled}>
-      {state === 'copied' ? <CheckIcon /> : <CopyIcon />}
-      <span aria-live="polite">
-        {state === 'copied' ? 'コピーしました' : state === 'failed' ? 'コピーできませんでした' : label}
+    <Button look={look} size={size} onClick={copy} disabled={disabled}>
+      {/* All answers lie on top of each other, so that the button keeps its width. */}
+      <span className="answers">
+        {(['idle', 'copied', 'failed'] as const).map((name) => (
+          <span key={name} aria-hidden={name !== state}>
+            {icons[name]}
+            {answers[name]}
+          </span>
+        ))}
+      </span>
+      <span className="hidden" role="status">
+        {state !== 'idle' && answers[state]}
       </span>
     </Button>
-  )
-}
-
-export function TopBar({ onBack, backLabel = '会議の一覧', title, children }: {
-  onBack: () => void
-  backLabel?: string
-  title?: string
-  children?: ReactNode
-}) {
-  return (
-    <header className="top-bar">
-      <Button look="plain" onClick={onBack}>
-        <ArrowLeftIcon />
-        {backLabel}
-      </Button>
-      {title && <span className="top-bar-title">{title}</span>}
-      <div className="top-bar-actions">{children}</div>
-    </header>
   )
 }
 
 export function ErrorNote({ children }: { children: ReactNode }) {
   return (
     <p role="alert" className="error-note">
-      {children}
+      <WarningCircleIcon />
+      <span>{children}</span>
     </p>
   )
 }
@@ -109,22 +117,22 @@ export function useNotes(id: number) {
   return { notes, change, error }
 }
 
-export function TitleField({ notes, fallback, onChange }: {
+/** The title of the screen, which the user can change in place. */
+export function TitleField({ notes, meeting, onChange }: {
   notes: Notes | undefined
-  fallback: string
+  meeting: Meeting
   onChange: (title: string) => void
 }) {
   return (
-    <label className="title-field">
+    <h1 className="title-field">
       <input
         aria-label="会議の名前"
-        value={notes?.title ?? ''}
-        placeholder={fallback}
+        value={notes?.title ?? meeting.title}
+        placeholder={titleOf({ ...meeting, title: '' })}
         disabled={!notes}
         onChange={(e) => onChange(e.target.value)}
       />
-      <PencilSimpleIcon />
-    </label>
+    </h1>
   )
 }
 
@@ -134,16 +142,16 @@ export function MemoField({ notes, onChange, error }: {
   error: string | undefined
 }) {
   return (
-    <div className="memo">
-      <label htmlFor="memo">メモ</label>
+    <>
       <textarea
-        id="memo"
+        className="memo"
+        aria-label="メモ"
         value={notes?.memo ?? ''}
         placeholder="決まったことや、あとで確かめたいこと"
         disabled={!notes}
         onChange={(e) => onChange(e.target.value)}
       />
       {error && <ErrorNote>メモを保存できませんでした。PC の空き容量を確かめてください</ErrorNote>}
-    </div>
+    </>
   )
 }

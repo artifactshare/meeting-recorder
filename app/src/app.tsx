@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { type Meeting, type Setup, listMeetings, loadSetup } from './api'
 import { FinishingScreen } from './finishing-screen'
-import { ListScreen } from './list-screen'
+import { NewMeetingScreen } from './new-meeting-screen'
 import { RecordingScreen } from './recording-screen'
 import { ReviewScreen } from './review-screen'
+import { Sidebar } from './sidebar'
 
 /** Fast enough for the level meters. */
 const RECORDING_POLL_MS = 200
@@ -13,7 +14,7 @@ const POLL_MS = 1000
 export function App() {
   const [meetings, setMeetings] = useState<Meeting[]>()
   const [setup, setSetup] = useState<Setup>()
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState(false)
   const [openId, setOpenId] = useState<number>()
   const recording = meetings?.find((m) => m.status.state === 'recording')
 
@@ -22,9 +23,10 @@ export function App() {
       const [nextMeetings, nextSetup] = await Promise.all([listMeetings(), loadSetup()])
       setMeetings(nextMeetings)
       setSetup(nextSetup)
-      setError(undefined)
+      setError(false)
     } catch (e) {
-      setError(String(e))
+      console.error(e)
+      setError(true)
     }
   }, [])
 
@@ -39,48 +41,34 @@ export function App() {
     await refresh()
     setOpenId(id)
   }
-  const back = () => setOpenId(undefined)
+  const leave = () => setOpenId(undefined)
 
   // A recording takes the screen, also after the app was restarted in the middle of it.
-  const meeting = recording ?? meetings?.find((m) => m.id === openId)
-  if (!meeting) {
-    return (
-      <ListScreen
-        meetings={meetings}
-        setup={setup}
-        error={error}
-        onStarted={open}
-        onOpen={setOpenId}
-        onTried={refresh}
-      />
-    )
+  if (recording?.status.state === 'recording') {
+    const { id, status } = recording
+    return <RecordingScreen key={id} meeting={recording} status={status} onStopping={() => setOpenId(id)} />
   }
-  switch (meeting.status.state) {
-    case 'recording':
-      return (
-        <RecordingScreen
-          key={meeting.id}
-          meeting={meeting}
-          status={meeting.status}
-          onStopping={() => setOpenId(meeting.id)}
-        />
-      )
-    case 'transcribed':
-      return <ReviewScreen
+  const meeting = meetings?.find((m) => m.id === openId)
+  return (
+    <>
+      <Sidebar meetings={meetings ?? []} openId={meeting?.id} onOpen={setOpenId} />
+      {!meeting ? (
+        <NewMeetingScreen setup={setup} error={error} onStarted={open} onTried={refresh} />
+      ) : meeting.status.state === 'transcribed' ? (
+        <ReviewScreen
           key={meeting.id}
           meeting={meeting}
           signedIn={setup?.signed_in ?? false}
-          onBack={back}
+          onDeleted={leave}
         />
-    default:
-      return (
+      ) : (
         <FinishingScreen
           key={meeting.id}
           meeting={meeting}
           modelReady={setup?.model.state === 'ready'}
-          onBack={back}
           onRetried={refresh}
         />
-      )
-  }
+      )}
+    </>
+  )
 }
