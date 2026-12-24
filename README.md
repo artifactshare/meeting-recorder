@@ -29,6 +29,28 @@
 - Windows: `%LOCALAPPDATA%\com.artifactshare.meeting-recorder`
 - Mac: `~/Library/Application Support/com.artifactshare.meeting-recorder`
 
+## 使い方
+
+1. 参加者に、録音してよいか先に確かめます。初回は「はじめに」で、録音できるかも試してください。データのダウンロードを待たずに録音を始められます。
+2. 会議が始まったら「録音を始める」を、終わったら「停止」を押します。録音中はメモを取れます。会議の開始や終了を検知して自動で録音する機能は、まだありません。
+3. 停止すると文字起こしが始まります。画面を閉じても続きます。
+4. 文字起こしを開き、必要なら「相手 1」「相手 2」に名前を付けます。時刻を押すと、そこから音声を聞けます。
+5. 「議事録を作る」で「Claude に頼む」か「ChatGPT に頼む」を選びます。できた議事録はコピーするか、Artifact Share に保存できます。
+
+文字起こしにかかった時間の例:
+
+| PC | 録音 | 時間 | 話者分離 |
+| --- | --- | --- | --- |
+| Core i5-1235U、メモリ 16 GB、専用 GPU なし | 60 分 | 4 分 38 秒 | なし（0.1.8） |
+| M5 Pro | 約 10 分 | 5 秒 | あり（0.1.13） |
+
+## わかっている制限
+
+- 声の聞き分けは間違えることがあります。2 人の日本語の会話 3 本では、発言の 91% が合っていました。3 人以上ではまだ測っていません。誰の声かわからない発言は「相手」とだけ出ます。
+- 分けるのは PC から聞こえた声だけです。対面の会議のように 1 つのマイクで何人も話すと、全員が「自分」になります。
+- 通知音などが、「クォォ」のような意味のない文字になることがあります。
+- Windows の 0.1.11 と 0.1.12 では、相手の短い発言が文字起こしから消えることがありました。0.1.13 で直しました。
+
 ## AI から読む
 
 PC で動く AI エージェント（Claude Code、Codex など）は、アプリに入っている `meeting-recorder` コマンドで会議を読めます。`meetings` で一覧を、`read <id>` で文字起こし、メモ、議事録を JSON で返します。音声は返しません。
@@ -45,78 +67,11 @@ PC で動く AI エージェント（Claude Code、Codex など）は、アプ�
 
 エージェントが読んだ内容は、そのエージェントの AI サービスに送られます。
 
-## PC を調べる
+## 開発する人へ
 
-手元の PC が、会議を録音しながらその場で文字起こしする負荷に耐えられるかを測るキットです。アプリを使うだけなら必要ありません。
-
-
-初回は約 1.7 GB をダウンロードします。計測は 3 分間で、その後の処理に 1〜数分かかります。計測中はサンプルの日本語音声がスピーカーから流れます。自分と相手が交互に話す会議を想定し、無音の間は文字起こしを休みます。
-
-### Windows 10 / 11
-
-PowerShell を開いて、次の 1 行を実行してください。
-
-```powershell
-irm https://raw.githubusercontent.com/artifactshare/meeting-recorder/main/scripts/check.ps1 | iex
-```
-
-内蔵 GPU で試すときは、先に `$env:MEETING_RECORDER_DEVICE = 'vulkan'` を実行します。`'cpu,vulkan'` にすると、CPU と内蔵 GPU を続けて測ります。計測の長さは `$env:MEETING_RECORDER_ARGS = '--seconds 600'` のように変えられます。
-
-### Mac（Apple シリコン、macOS 14.6 以降）
-
-ターミナルで次の 1 行を実行してください。マイクとシステム音声の録音を許可するか聞かれたら、許可します。
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/artifactshare/meeting-recorder/main/scripts/check.sh)
-```
-
-### 結果の見方
-
-終わると結果のフォルダが開きます。
-
-| ファイル | 中身 |
-| --- | --- |
-| `summary.txt` | ○ と × の判定 |
-| `report.json` | 詳しい測定値と、30 秒ごとの負荷と遅れ。PC の型番と、使った音声機器の名前を含みます |
-| `audio/`、`text/` | 録音した音声と、その文字起こし |
-
-`audio/` と `text/` には計測中のマイクの音が入ります。結果を人に渡すときは `summary.txt` と `report.json` だけにしてください。
-
-macOS 26 以降の Mac では、macOS に入っている音声認識も同じ音声で測り、結果を並べて出します。日本語の認識モデルがまだ Mac に入っていなければ、Apple から自動でダウンロードされます。
-
-判定の目安は、録音が途切れないこと、文字起こしの遅れが 3 秒以内であること、会議後の処理が会議時間の半分以内で終わることです。
-
-### 片付け
-
-次のフォルダを削除すると、ダウンロードしたものも結果もすべて消えます。
-
-- Windows: `%LOCALAPPDATA%\meeting-recorder-check`
-- Mac: `~/Library/Application Support/meeting-recorder-check`
-
-## 開発
-
-Rust の安定版が必要です。Linux では `libasound2-dev` も入れてください。Linux で動くのは音声認識の計測（`check --no-record`）だけで、相手の音声の録音には対応していません。
-
-```bash
-cargo test
-cargo run --release -- record --out results/audio   # 別の端末で stop results/audio を実行すると止まる
-cargo run --release -- transcribe results/audio --engine cpu=<haas-gguf のフォルダ> --models <モデルのフォルダ>
-```
-
-アプリの画面は `app/` にあります。Node.js と pnpm が必要です。録音と文字起こしは、同じフォルダに置いた `meeting-recorder` を起動して行います。
-
-```bash
-cd app
-pnpm install
-cargo build --workspace   # app/src-tauri と meeting-recorder を target/debug に作る
-pnpm tauri dev
-```
-
-Mac で macOS 標準の音声認識を使うとき（`--engine macos`）や測るときは、補助プログラムを同じフォルダに作ります。Xcode 26 以降が必要です。
-
-```bash
-xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6 macos/speech.swift -o target/release/macos-speech
-```
+- [開発とリリースの手順](docs/development.md)
+- [PC を調べるキット](docs/check-kit.md)（会議中の文字起こしに耐えられるかを測る）
+- [製品の考え方](PRODUCT.md)
 
 ## ライセンス
 

@@ -61,7 +61,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view preview >/dev/null 2>&1 || gh release create preview --prerelease --target "$GITHUB_SHA" \
-            --title "Preview kit" --notes "Experimental. Rebuilt in place. The README explains how to run it."
+            --title "Meeting Recorder (preview)" --notes "Experimental. The README explains how to install it."
           gh release upload preview meeting-recorder-*.* --clobber
 
   verify:
