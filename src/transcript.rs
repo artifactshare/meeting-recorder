@@ -231,9 +231,6 @@ fn with_haas(
             let utterance = &samples[range.clone()];
             let talk = speech::talk(utterance);
             let talk = range.start + talk.start..range.start + talk.end;
-            if source == Source::System && is_mere_sound(turns, &talk) {
-                continue;
-            }
             write_wav(&work.join(piece(utterances.len())), utterance)?;
             utterances.push((source, talk));
         }
@@ -334,14 +331,6 @@ fn cut_between_voices(ranges: Vec<Range<usize>>, turns: &[Turn]) -> Vec<Range<us
     pieces
 }
 
-/// Whether this is a short sound without a voice, such as the chime of a notification. The model
-/// makes up words for it.
-fn is_mere_sound(turns: &[Turn], range: &Range<usize>) -> bool {
-    const LONGEST: usize = 4 * SAMPLE_RATE as usize;
-    // Without any turn, nobody listened for voices.
-    !turns.is_empty() && range.len() < LONGEST && voice(Source::System, range, turns).is_none()
-}
-
 fn piece(index: usize) -> String {
     format!("{index:06}.wav")
 }
@@ -434,9 +423,6 @@ mod tests {
         let turns = [turn(0.0, 4.0, 0), turn(4.0, 9.0, 1), turn(9.6, 12.0, 0)];
         let pieces = cut_between_voices(vec![0..10 * second, 11 * second..14 * second], &turns);
         assert_eq!(pieces, [0..4 * second, 4 * second..10 * second, 11 * second..14 * second]);
-        assert!(is_mere_sound(&turns, &(13 * second..14 * second)));
-        assert!(!is_mere_sound(&turns, &(13 * second..20 * second)), "singing may go unnoticed");
-        assert!(!is_mere_sound(&[], &(13 * second..14 * second)));
     }
 
     #[test]
