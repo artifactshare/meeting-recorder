@@ -441,7 +441,8 @@ progress::-webkit-progress-bar {
 }
 progress::-webkit-progress-value {
   background: var(--accent);
-  transition: inline-size 250ms ease-out;
+  /* As long as POLL_MS, so the bar glides from one value to the next. */
+  transition: inline-size 1s linear;
 }
 .finishing-facts {
   display: flex;

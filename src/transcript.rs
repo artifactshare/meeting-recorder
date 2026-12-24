@@ -35,6 +35,9 @@ pub struct Segment {
     pub text: String,
 }
 
+/// Removing the echo counts as this much of the work. An hour of sound takes about half a minute.
+const ECHO_SHARE: f64 = 0.05;
+
 /// `macos`, or the device and folder of a Haas runtime, such as `vulkan=C:\haas`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Engine {
@@ -72,10 +75,10 @@ impl Engine {
     fn transcribe(&self, folder: &RecordingFolder, models: &Path) -> Result<Vec<Segment>> {
         // An earlier run may have died here.
         let work = Scratch::new(folder.scratch_path())?;
-        std::fs::write(folder.progress_path(), "0")?;
+        folder.save_progress(0.0)?;
         let system = read_wav(&folder.audio(Source::System))?;
         let mut mic = read_wav(&folder.audio(Source::Mic))?;
-        echo::remove(&mut mic, &system);
+        echo::remove(&mut mic, &system, |share| folder.save_progress(share * ECHO_SHARE))?;
         match self {
             Self::Macos => with_macos(folder, &work, mic, system),
             Self::Haas { device, runtime } => with_haas(folder, &work, runtime, device, models, mic, system),
@@ -126,7 +129,6 @@ fn with_haas(
     }
     let total: usize = utterances.iter().map(|(_, range)| range.len()).sum();
     let (mut segments, mut done) = (Vec::new(), 0);
-    let seconds = |sample: usize| sample as f64 / SAMPLE_RATE as f64;
     let mut say = |text: &str| -> Result<()> {
         let (source, range) = utterances.get(segments.len()).context("haas-gguf wrote too much")?;
         segments.push(Segment {
@@ -136,7 +138,7 @@ fn with_haas(
             text: text.trim().into(),
         });
         done += range.len();
-        Ok(std::fs::write(folder.progress_path(), format!("{:.3}", done as f64 / total as f64))?)
+        save_recognized(folder, done as f64 / total as f64)
     };
 
     let log = work.join("log.txt");
@@ -169,6 +171,15 @@ fn with_haas(
     Ok(segments)
 }
 
+/// Notes how much of the sound the recognizer has read, 0 to 1.
+fn save_recognized(folder: &RecordingFolder, share: f64) -> Result<()> {
+    folder.save_progress(ECHO_SHARE + share * (1.0 - ECHO_SHARE))
+}
+
+fn seconds(samples: usize) -> f64 {
+    samples as f64 / SAMPLE_RATE as f64
+}
+
 fn piece(index: usize) -> String {
     format!("{index:06}.wav")
 }
@@ -183,11 +194,16 @@ fn with_macos(
     let clean_mic = work.join("mic.wav");
     write_wav(&clean_mic, &mic)?;
     let mut segments = Vec::new();
-    for (source, audio, samples, progress) in
-        [(Source::Mic, clean_mic, mic, "0"), (Source::System, folder.audio(Source::System), system, "0.5")]
+    let total = seconds(mic.len() + system.len());
+    let mut done = 0.0;
+    for (source, audio, samples) in
+        [(Source::Mic, clean_mic, mic), (Source::System, folder.audio(Source::System), system)]
     {
-        std::fs::write(folder.progress_path(), progress)?;
-        for phrase in macos_speech::transcribe(&audio)? {
+        let phrases =
+            macos_speech::transcribe(&audio, |position| save_recognized(folder, (done + position) / total))?;
+        done += seconds(samples.len());
+        save_recognized(folder, done / total)?;
+        for phrase in phrases {
             // It makes up a word now and then for complete silence.
             if speech::is_silent(within(&samples, phrase.start, phrase.end)) {
                 continue;

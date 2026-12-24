@@ -1,7 +1,8 @@
 //! The recognizer built into macOS, through the `macos-speech` helper next to this program.
 
+use std::io::{BufRead, BufReader, read_to_string};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -33,8 +34,10 @@ pub struct Phrase {
 /// Feeds each file, given with its samples, in a loop at speaking speed for `length`, all at once.
 pub fn live(files: &[(&Path, &[f32])], length: Duration) -> Result<Vec<StreamReport>> {
     let paths = files.iter().map(|(path, _)| path);
-    let json = helper(|c| c.arg("live").arg(length.as_secs().to_string()).args(paths))?;
-    let streams: Vec<Stream> = serde_json::from_slice(&json)?;
+    let output =
+        helper()?.arg("live").arg(length.as_secs().to_string()).args(paths).output().context(NO_HELPER)?;
+    ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
+    let streams: Vec<Stream> = serde_json::from_slice(&output.stdout)?;
     streams
         .into_iter()
         .zip(files)
@@ -52,16 +55,31 @@ fn spoken_lags(lags: &[f64], samples: &[f32]) -> Vec<f64> {
     lags.iter().zip(spoken.cycle()).filter(|(_, spoken)| *spoken).map(|(lag, _)| *lag).collect()
 }
 
-/// Transcribes a whole file, as fast as possible.
-pub fn transcribe(audio: &Path) -> Result<Vec<Phrase>> {
-    Ok(serde_json::from_slice(&helper(|c| c.arg("file").arg(audio))?)?)
+/// Transcribes a whole file, as fast as possible. `reached` hears after each phrase how many
+/// seconds of the file are done.
+pub fn transcribe(audio: &Path, mut reached: impl FnMut(f64) -> Result<()>) -> Result<Vec<Phrase>> {
+    let mut child = helper()?
+        .arg("file")
+        .arg(audio)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context(NO_HELPER)?;
+    let mut phrases = Vec::new();
+    for line in BufReader::new(child.stdout.take().context("macos-speech has no output")?).lines() {
+        let phrase: Phrase = serde_json::from_str(&line?)?;
+        reached(phrase.end)?;
+        phrases.push(phrase);
+    }
+    let error = read_to_string(child.stderr.take().context("macos-speech has no output")?)?;
+    ensure!(child.wait()?.success(), "{}", error.trim());
+    Ok(phrases)
 }
 
-fn helper(arguments: impl FnOnce(&mut Command) -> &mut Command) -> Result<Vec<u8>> {
-    let path = std::env::current_exe()?.with_file_name("macos-speech");
-    let output = arguments(&mut Command::new(path)).output().context("cannot start macos-speech")?;
-    ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
-    Ok(output.stdout)
+const NO_HELPER: &str = "cannot start macos-speech";
+
+fn helper() -> Result<Command> {
+    Ok(Command::new(std::env::current_exe()?.with_file_name("macos-speech")))
 }
 
 #[cfg(test)]
