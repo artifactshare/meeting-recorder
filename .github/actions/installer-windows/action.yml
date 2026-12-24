@@ -3,7 +3,8 @@ description: Builds meeting-recorder-setup.exe, installs it and transcribes the 
 inputs:
   release:
     description: Settings of a release for `tauri build --config`. Without them, the app cannot be updated to this build.
-    default: "{}"
+    # Packing the installer tightly takes a minute, and nobody downloads this one.
+    default: '{ "bundle": { "windows": { "nsis": { "compression": "none" } } } }'
   signing-key:
     description: The private key by which installed apps recognize an update.
 runs:
@@ -34,6 +35,10 @@ runs:
     - run: pnpm build
       working-directory: app
       shell: bash
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: app/src-tauri/binaries/notices/rust-crates.md
+        key: notices-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'app/src-tauri/Cargo.toml', 'about.*', 'scripts/notices.sh') }}
     - run: scripts/notices.sh
       shell: bash
     - run: pnpm tauri build --config src-tauri/installer.windows.json --config "$RELEASE" -- --locked
