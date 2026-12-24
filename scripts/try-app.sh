@@ -6,7 +6,8 @@
 set -euo pipefail
 
 dmg=$1
-work=$(mktemp -d)
+# Without the link in the path, which the app would not start from.
+work=$(cd "$(mktemp -d)" && pwd -P)
 running=
 clean_up() {
   if [[ -n $running ]]; then kill "$running" 2>/dev/null || true; fi
