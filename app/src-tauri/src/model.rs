@@ -1,4 +1,4 @@
-//! Downloads the speech model in the background, going on where an earlier try stopped.
+//! Downloads the models in the background, going on where an earlier try stopped.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -7,14 +7,35 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use meeting_recorder::speakers::SPEAKER_MODEL;
 use meeting_recorder::transcript::FINAL_MODEL;
 use reqwest::StatusCode;
 use reqwest::header::RANGE;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-const URL: &str = "https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF/resolve/eee41edbda83f73f995d07d05a6e4444dbb32255/haas-ja-v1.5-q4_k.gguf";
-const SHA256: &str = "fe234ae245c963b980c11db1a4f77bac202442d73224baa2846b5e2748f1a820";
+struct Source {
+    name: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+    bytes: u64,
+}
+
+// The scripts that try an installer read the addresses and checksums from here.
+const SOURCES: [Source; 2] = [
+    Source {
+        name: FINAL_MODEL,
+        url: "https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF/resolve/eee41edbda83f73f995d07d05a6e4444dbb32255/haas-ja-v1.5-q4_k.gguf",
+        sha256: "fe234ae245c963b980c11db1a4f77bac202442d73224baa2846b5e2748f1a820",
+        bytes: 360_813_344,
+    },
+    Source {
+        name: SPEAKER_MODEL,
+        url: "https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/52a432672732425e4c19765b9fec9b5810e6f4ba/Nemotron-3-Diarization.q8_0.gguf",
+        sha256: "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1",
+        bytes: 107_012_128,
+    },
+];
 const RETRY_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -31,23 +52,23 @@ pub enum ModelState {
     Ready,
 }
 
-pub struct Model {
-    path: PathBuf,
+pub struct Models {
+    folder: PathBuf,
     state: Mutex<ModelState>,
 }
 
-impl Model {
+impl Models {
     pub fn new(folder: &Path) -> Self {
-        let path = folder.join(FINAL_MODEL);
-        let state = if path.exists() { ModelState::Ready } else { ModelState::Downloading { share: 0.0 } };
-        Self { path, state: Mutex::new(state) }
+        let ready = SOURCES.iter().all(|source| folder.join(source.name).exists());
+        let state = if ready { ModelState::Ready } else { ModelState::Downloading { share: 0.0 } };
+        Self { folder: folder.into(), state: Mutex::new(state) }
     }
 
     pub fn state(&self) -> ModelState {
         *self.state.lock().unwrap()
     }
 
-    /// Returns once the model is ready.
+    /// Returns once all models are ready.
     pub fn download(&self) {
         let mut share = 0.0;
         while self.state() != ModelState::Ready {
@@ -55,10 +76,10 @@ impl Model {
                 share = now;
                 *self.state.lock().unwrap() = ModelState::Downloading { share };
             };
-            let next = match fetch(URL, SHA256, &self.path, progress) {
+            let next = match self.fetch_missing(progress) {
                 Ok(()) => ModelState::Ready,
                 Err(error) => {
-                    eprintln!("cannot download the model: {error:#}");
+                    eprintln!("cannot download the models: {error:#}");
                     ModelState::Waiting { share }
                 }
             };
@@ -67,19 +88,34 @@ impl Model {
                 std::thread::sleep(RETRY_AFTER);
             }
         }
-        if let Err(error) = delete_others(&self.path) {
-            eprintln!("cannot delete the previous model: {error:#}");
+        if let Err(error) = delete_others(&self.folder, &SOURCES.map(|source| source.name)) {
+            eprintln!("cannot delete the previous models: {error:#}");
         }
+    }
+
+    /// `progress` hears the finished share of all models together.
+    fn fetch_missing(&self, mut progress: impl FnMut(f64)) -> Result<()> {
+        let total: u64 = SOURCES.iter().map(|source| source.bytes).sum();
+        let mut before = 0;
+        for source in &SOURCES {
+            let path = self.folder.join(source.name);
+            if !path.exists() {
+                fetch(source.url, source.sha256, &path, |share| {
+                    progress((before as f64 + share * source.bytes as f64) / total as f64);
+                })?;
+            }
+            before += source.bytes;
+        }
+        Ok(())
     }
 }
 
 /// Deletes the models of earlier versions of the app.
-fn delete_others(model: &Path) -> io::Result<()> {
-    let folder = model.parent().filter(|folder| folder.exists());
-    for file in folder.map(std::fs::read_dir).transpose()?.into_iter().flatten() {
-        let path = file?.path();
-        if path != model {
-            std::fs::remove_file(path)?;
+fn delete_others(folder: &Path, current: &[&str]) -> io::Result<()> {
+    for file in std::fs::read_dir(folder)? {
+        let file = file?;
+        if !current.iter().any(|name| file.file_name() == *name) {
+            std::fs::remove_file(file.path())?;
         }
     }
     Ok(())
@@ -214,14 +250,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_current_model_stays() {
+    fn only_the_current_models_stay() {
         let path = temp("others");
-        delete_others(&path).unwrap();
         let folder = path.parent().unwrap();
         std::fs::create_dir_all(folder).unwrap();
         std::fs::write(&path, CONTENT).unwrap();
         std::fs::write(folder.join("old.gguf"), CONTENT).unwrap();
-        delete_others(&path).unwrap();
+        delete_others(folder, &["model.gguf"]).unwrap();
         assert!(path.exists() && !folder.join("old.gguf").exists());
         std::fs::remove_dir_all(folder).unwrap();
     }

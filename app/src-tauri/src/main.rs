@@ -23,7 +23,7 @@ use crate::artifact_share::{ArtifactShare, SignIn};
 use crate::assistant::{Assistant, Desk, Minutes, Work};
 use crate::finisher::Finisher;
 use crate::library::{Library, Meeting, MeetingId, Notes, SharedText};
-use crate::model::{Model, ModelState};
+use crate::model::{ModelState, Models};
 use crate::tools::Speech;
 use crate::updates::Updates;
 
@@ -32,7 +32,7 @@ struct App {
     trials: Library,
     finisher: Finisher,
     speech: Speech,
-    model: Model,
+    models: Models,
     updates: Updates,
     share: ArtifactShare,
     desk: Arc<Desk>,
@@ -112,7 +112,7 @@ fn meetings(app: State<Arc<App>>) -> Answer<Vec<MeetingView>> {
 #[tauri::command(async)]
 fn setup(app: State<Arc<App>>) -> Setup {
     Setup {
-        model: app.model.state(),
+        model: app.models.state(),
         mic_heard: app.mic_heard.exists(),
         update_ready: app.updates.is_ready() && app.finisher.is_idle() && app.desk.is_idle(),
         signed_in: app.share.is_signed_in(),
@@ -316,13 +316,17 @@ fn main() {
                 library: Library::new(data.join("meetings")),
                 trials: Library::new(data.join("trials")),
                 finisher: Finisher::default(),
-                model: Model::new(&models),
+                models: Models::new(&models),
                 updates: Updates::default(),
                 share: ArtifactShare::new(artifact_share::SERVER, data.join("artifact-share.json")),
                 desk: Arc::default(),
                 sign_in: Mutex::default(),
                 sign_ins: AtomicU64::new(0),
-                speech: Speech { runtimes: tauri.path().resource_dir()?.join("runtimes"), models },
+                speech: Speech {
+                    runtimes: tauri.path().resource_dir()?.join("runtimes"),
+                    speakers: tauri.path().resource_dir()?.join("speakers"),
+                    models,
+                },
                 // macOS ties the permission to record to the exact program while the app has no Apple
                 // signature, so there every version has to try again.
                 mic_heard: data.join(if cfg!(target_os = "macos") {
@@ -334,12 +338,12 @@ fn main() {
             });
             tauri.manage(app.clone());
             let downloader = app.clone();
-            std::thread::spawn(move || downloader.model.download());
+            std::thread::spawn(move || downloader.models.download());
             if !cfg!(debug_assertions) {
                 let (updater, tauri) = (app.clone(), tauri.handle().clone());
                 std::thread::spawn(move || updater.updates.run(&tauri));
             }
-            std::thread::spawn(move || app.finisher.run(&app.library, &app.speech, &app.model));
+            std::thread::spawn(move || app.finisher.run(&app.library, &app.speech, &app.models));
             Ok(())
         })
         .on_window_event(|window, event| {

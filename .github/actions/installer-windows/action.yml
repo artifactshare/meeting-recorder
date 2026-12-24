@@ -19,6 +19,8 @@ runs:
     - if: steps.runtimes.outputs.cache-hit != 'true'
       run: scripts/haas.sh app/src-tauri/binaries/runtimes
       shell: bash
+    - run: scripts/speakers.sh app/src-tauri/binaries/speakers
+      shell: bash
     - run: cp target/release/meeting-recorder.exe app/src-tauri/binaries/meeting-recorder-x86_64-pc-windows-msvc.exe
       shell: bash
     - run: pnpm install --frozen-lockfile
@@ -44,18 +46,21 @@ runs:
         Start-Process -Wait ./meeting-recorder-setup.exe /S
         $app = "$env:LOCALAPPDATA/Meeting Recorder"
         Get-ChildItem $app, $app/notices
-        $url, $sha256 = Select-String '^const (?:URL|SHA256): &str = "(.+)";' app/src-tauri/src/model.rs | ForEach-Object { $_.Matches[0].Groups[1].Value }
         # User names, and so the paths of the app's data, can be Japanese.
         New-Item -ItemType Directory モデル, 会議 | Out-Null
-        $model = "モデル/$(Split-Path $url -Leaf)"
-        curl.exe -fsSL --retry 3 -o $model $url
-        if ((Get-FileHash $model).Hash -ne $sha256) { throw 'the model has changed' }
+        $sources = Select-String '^ +(?:url|sha256): "(.+)",' app/src-tauri/src/model.rs | ForEach-Object { $_.Matches[0].Groups[1].Value }
+        for ($i = 0; $i -lt $sources.Count; $i += 2) {
+          $model = "モデル/$(Split-Path $sources[$i] -Leaf)"
+          curl.exe -fsSL --retry 3 -o $model $sources[$i]
+          if ((Get-FileHash $model).Hash -ne $sources[$i + 1]) { throw "$model has changed" }
+        }
         Copy-Item samples/mic.wav 会議/mic.wav
         Copy-Item samples/remote.wav 会議/system.wav
         New-Item 会議/recording.lock | Out-Null
         & "$app/meeting-recorder.exe" recover 会議
-        & "$app/meeting-recorder.exe" transcribe 会議 --models モデル --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu"
+        & "$app/meeting-recorder.exe" transcribe 会議 --models モデル --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu" --speakers "vulkan=$app/speakers/vulkan" --speakers "cpu=$app/speakers/cpu"
         if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (-not (Select-String '"speaker": 0' 会議/transcript.json)) { throw 'the voices were not told apart' }
         $running = Start-Process -PassThru "$app/meeting-recorder-app.exe"
         ./scripts/press.ps1 録音を始める
         Stop-Process $running

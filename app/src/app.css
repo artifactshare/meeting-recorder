@@ -481,6 +481,28 @@ pre {
   color: var(--ink-soft);
   font-size: 0.875rem;
 }
+.voice-names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 720px;
+  margin-bottom: 12px;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+}
+.voice-names input {
+  width: 9rem;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-control);
+  border-radius: 6px;
+  color: var(--ink);
+}
+.voice-names input::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
 .transcript li {
   display: grid;
   grid-template-columns: 72px 1fr;

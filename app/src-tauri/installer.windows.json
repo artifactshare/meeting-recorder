@@ -2,7 +2,7 @@
   "bundle": {
     "targets": ["nsis"],
     "externalBin": ["binaries/meeting-recorder"],
-    "resources": { "binaries/runtimes/": "runtimes/", "binaries/notices/": "notices/" },
+    "resources": { "binaries/runtimes/": "runtimes/", "binaries/speakers/": "speakers/", "binaries/notices/": "notices/" },
     "windows": { "nsis": { "installMode": "currentUser", "languages": ["Japanese"] } }
   }
 }

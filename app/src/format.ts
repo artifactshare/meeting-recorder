@@ -1,4 +1,4 @@
-import type { Meeting, Minutes, Segment } from './api'
+import type { Meeting, Minutes, Notes, Segment } from './api'
 
 const time = new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric' })
@@ -34,23 +34,41 @@ export function clock(seconds: number): string {
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(s % 60)}` : `${pad(minutes)}:${pad(s % 60)}`
 }
 
-export const speaker = (source: Segment['source']) => (source === 'mic' ? '自分' : '相手')
+/** What the voices in the system audio are called until the user names them. */
+export function voicesIn(segments: Segment[]): string[] {
+  const voices = segments.filter((s) => s.source === 'system').map((s) => s.speaker ?? 0)
+  const count = Math.max(-1, ...voices) + 1
+  return count < 2 ? Array(count).fill('相手') : Array.from({ length: count }, (_, i) => `相手 ${i + 1}`)
+}
+
+/** Answers who says a segment. */
+export function namer(segments: Segment[], names: string[]): (segment: Segment) => string {
+  const voices = voicesIn(segments).map((voice, i) => names[i]?.trim() || voice)
+  return ({ source, speaker }) =>
+    source === 'mic' ? '自分' : (voices[speaker ?? (voices.length === 1 ? 0 : -1)] ?? '相手')
+}
 
 /** The transcript as text to paste elsewhere. */
-export function plainText(title: string, segments: Segment[], memo: string): string {
-  const lines = segments.map((s) => `${clock(s.start)} ${speaker(s.source)}: ${s.text}`)
+export function plainText(title: string, segments: Segment[], notes: Notes | undefined): string {
+  const nameOf = namer(segments, notes?.speakers ?? [])
+  const lines = segments.map((s) => `${clock(s.start)} ${nameOf(s)}: ${s.text}`)
   const parts = [title, lines.join('\n')]
-  if (memo.trim()) parts.push(`メモ\n${memo.trim()}`)
+  if (notes?.memo.trim()) parts.push(`メモ\n${notes.memo.trim()}`)
   return parts.join('\n\n')
 }
 
 /** The transcript as a document for an AI to write the minutes from. */
-export function markdown(meeting: Pick<Meeting, 'id' | 'seconds'>, title: string, segments: Segment[], memo: string): string {
-  const lines = segments.map((s) => `**${clock(s.start)} ${speaker(s.source)}** ${s.text}`)
+export function markdown(meeting: Pick<Meeting, 'id' | 'seconds'>, title: string, segments: Segment[], notes: Notes): string {
+  const nameOf = namer(segments, notes.speakers)
+  const lines = segments.map((s) => `**${clock(s.start)} ${nameOf(s)}** ${s.text}`)
+  const others =
+    voicesIn(segments).length > 1
+      ? 'ほかは PC から聞こえた声です。声の違いから機械が分けたので、取り違えもあります。「相手」とだけあるのは、誰の声かわからなかったところです'
+      : 'ほかは PC から聞こえた声です。1 人とは限りません'
   return [
     `# ${title} 文字起こし`,
-    `- 日時: ${year.format(meeting.id)} ${time.format(meeting.id)}\n- 長さ: ${duration(meeting.seconds ?? 0)}\n- 「自分」は録音した人、「相手」は PC から聞こえた声です。「相手」は 1 人とは限りません`,
-    ...(memo.trim() ? ['## 録音した人のメモ', memo.trim()] : []),
+    `- 日時: ${year.format(meeting.id)} ${time.format(meeting.id)}\n- 長さ: ${duration(meeting.seconds ?? 0)}\n- 「自分」は録音した人、${others}`,
+    ...(notes.memo.trim() ? ['## 録音した人のメモ', notes.memo.trim()] : []),
     '## 文字起こし',
     ...lines,
   ].join('\n\n') + '\n'

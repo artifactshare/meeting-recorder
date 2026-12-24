@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::folder::{RecordingFolder, Source};
+use crate::speakers::{self, Turn};
 use crate::track::{SAMPLE_RATE, read_wav, write_wav};
 use crate::{echo, macos_speech, speech};
 
@@ -32,6 +33,9 @@ pub struct Segment {
     /// Seconds since the start of the recording.
     pub start: f64,
     pub end: f64,
+    /// Which voice of the system audio this is, from 0. `None` if nobody told them apart.
+    #[serde(default)]
+    pub speaker: Option<usize>,
     pub text: String,
 }
 
@@ -56,6 +60,77 @@ impl FromStr for Engine {
     }
 }
 
+/// What tells the voices of the system audio apart: the device and folder of a NeMo-Speech.cpp
+/// release, such as `cpu=/opt/nemo-speech`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diarizer {
+    device: String,
+    runtime: PathBuf,
+}
+
+impl FromStr for Diarizer {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.split_once('=') {
+            Some((device @ ("cpu" | "vulkan" | "metal"), runtime)) => {
+                Ok(Self { device: device.into(), runtime: runtime.into() })
+            }
+            _ => Err("expected cpu=DIR, vulkan=DIR or metal=DIR".into()),
+        }
+    }
+}
+
+impl Diarizer {
+    /// How much of the whole work this is. Measured on a CPU, guessed for a GPU, which does this
+    /// faster than it reads speech.
+    fn share(&self) -> f64 {
+        if self.device == "cpu" { 0.4 } else { 0.2 }
+    }
+
+    fn turns(&self, folder: &RecordingFolder, Scratch(work): &Scratch, models: &Path) -> Result<Vec<Turn>> {
+        /// Seconds of audio that a CPU gets through in a second.
+        const SPEED: f64 = 20.0;
+        let recording = folder.recording()?.context("the recording is not complete")?;
+        let length = recording.system.track.seconds;
+        speakers::find(&folder.audio(Source::System), &self.runtime, &self.device, models, work, |elapsed| {
+            // The program does not tell how far it is. This guess slows down before the end, so that
+            // the bar neither stands still nor runs ahead.
+            let share = 1.0 - (-elapsed.as_secs_f64() * SPEED / length).exp();
+            folder.save_progress(share * self.share())
+        })
+    }
+}
+
+/// Who speaks when in the system audio, and the share of the whole work that took. Without an answer,
+/// the transcript is written all the same.
+fn voices(
+    folder: &RecordingFolder,
+    work: &Scratch,
+    diarizers: &[Diarizer],
+    models: &Path,
+) -> (Vec<Turn>, f64) {
+    for diarizer in diarizers {
+        match diarizer.turns(folder, work, models) {
+            Ok(turns) => return (turns, diarizer.share()),
+            Err(error) => eprintln!("cannot tell the voices apart on {}: {error:#}", diarizer.device),
+        }
+    }
+    (Vec::new(), 0.0)
+}
+
+/// Numbers the voices as they appear in the transcript. Some never got a segment of their own.
+fn renumber(segments: &mut [Segment]) {
+    let mut heard: Vec<usize> = Vec::new();
+    for speaker in segments.iter_mut().filter_map(|segment| segment.speaker.as_mut()) {
+        let number = heard.iter().position(|known| known == speaker);
+        *speaker = number.unwrap_or_else(|| {
+            heard.push(*speaker);
+            heard.len() - 1
+        });
+    }
+}
+
 /// The recognizers answer a noise or a cut-off breath with an empty text or a lone "。".
 fn says_something(text: &str) -> bool {
     text.contains(char::is_alphanumeric)
@@ -69,18 +144,24 @@ impl Engine {
         }
     }
 
-    fn transcribe(&self, folder: &RecordingFolder, models: &Path) -> Result<Vec<Segment>> {
-        // An earlier run may have died here.
-        let work = Scratch::new(folder.scratch_path())?;
-        folder.save_progress(0.0)?;
+    /// `begun` is the share of the whole work that is done already.
+    fn transcribe(
+        &self,
+        folder: &RecordingFolder,
+        work: &Scratch,
+        models: &Path,
+        turns: &[Turn],
+        begun: f64,
+    ) -> Result<Vec<Segment>> {
+        folder.save_progress(begun)?;
         let system = read_wav(&folder.audio(Source::System))?;
         let mut mic = read_wav(&folder.audio(Source::Mic))?;
-        let progress = Progress { folder, echo_share: self.echo_share() };
+        let progress = Progress { folder, begun, echo_share: self.echo_share() };
         echo::remove(&mut mic, &system, |share| progress.echo_removed(share))?;
         match self {
-            Self::Macos => with_macos(&progress, &work, mic, system),
+            Self::Macos => with_macos(&progress, work, mic, system, turns),
             Self::Haas { device, runtime } => {
-                with_haas(&progress, &work, runtime, device, models, mic, system)
+                with_haas(&progress, work, runtime, device, models, mic, system, turns)
             }
         }
     }
@@ -97,17 +178,27 @@ impl Engine {
 }
 
 /// Transcribes the recording unless that is already done. Uses the first of `engines` that works.
-pub fn transcribe(folder: &RecordingFolder, engines: &[Engine], models: &Path) -> Result<Transcript> {
+pub fn transcribe(
+    folder: &RecordingFolder,
+    engines: &[Engine],
+    models: &Path,
+    diarizers: &[Diarizer],
+) -> Result<Transcript> {
     let _lock = folder.lock_transcript()?;
     if let Some(transcript) = folder.transcript()? {
         return Ok(transcript);
     }
+    // An earlier run may have died here.
+    let work = Scratch::new(folder.scratch_path())?;
+    folder.save_progress(0.0)?;
+    let (turns, begun) = voices(folder, &work, diarizers, models);
     let mut failures = Vec::new();
     for engine in engines {
-        match engine.transcribe(folder, models) {
+        match engine.transcribe(folder, &work, models, &turns, begun) {
             Ok(mut segments) => {
                 segments.retain(|segment| says_something(&segment.text));
                 segments.sort_by(|a, b| a.start.total_cmp(&b.start));
+                renumber(&mut segments);
                 let transcript = Transcript { engine: engine.name().into(), segments };
                 folder.save_transcript(&transcript)?;
                 return Ok(transcript);
@@ -119,6 +210,7 @@ pub fn transcribe(folder: &RecordingFolder, engines: &[Engine], models: &Path) -
 }
 
 /// Cuts both sides into utterances and lets the runtime read them.
+#[expect(clippy::too_many_arguments)]
 fn with_haas(
     progress: &Progress,
     Scratch(work): &Scratch,
@@ -127,14 +219,23 @@ fn with_haas(
     models: &Path,
     mic: Vec<f32>,
     system: Vec<f32>,
+    turns: &[Turn],
 ) -> Result<Vec<Segment>> {
     let mut utterances: Vec<(Source, Range<usize>)> = Vec::new();
     for (source, samples) in [(Source::Mic, mic), (Source::System, system)] {
-        for range in speech::utterances(&samples) {
+        let mut ranges = speech::utterances(&samples);
+        if source == Source::System {
+            ranges = cut_between_voices(ranges, turns);
+        }
+        for range in ranges {
             let utterance = &samples[range.clone()];
-            write_wav(&work.join(piece(utterances.len())), utterance)?;
             let talk = speech::talk(utterance);
-            utterances.push((source, range.start + talk.start..range.start + talk.end));
+            let talk = range.start + talk.start..range.start + talk.end;
+            if source == Source::System && is_mere_sound(turns, &talk) {
+                continue;
+            }
+            write_wav(&work.join(piece(utterances.len())), utterance)?;
+            utterances.push((source, talk));
         }
     }
     let total: usize = utterances.iter().map(|(_, range)| range.len()).sum();
@@ -145,6 +246,7 @@ fn with_haas(
             source: *source,
             start: seconds(range.start),
             end: seconds(range.end),
+            speaker: voice(*source, range, turns),
             text: text.trim().into(),
         });
         done += range.len();
@@ -184,21 +286,60 @@ fn with_haas(
 /// Joins the progress of the two steps. Each hears its own finished share, 0 to 1.
 struct Progress<'a> {
     folder: &'a RecordingFolder,
+    begun: f64,
     echo_share: f64,
 }
 
 impl Progress<'_> {
     fn echo_removed(&self, share: f64) -> Result<()> {
-        self.folder.save_progress(share * self.echo_share)
+        self.save(share * self.echo_share)
     }
 
     fn recognized(&self, share: f64) -> Result<()> {
-        self.folder.save_progress(self.echo_share + share * (1.0 - self.echo_share))
+        self.save(self.echo_share + share * (1.0 - self.echo_share))
+    }
+
+    fn save(&self, share: f64) -> Result<()> {
+        self.folder.save_progress(self.begun + share * (1.0 - self.begun))
     }
 }
 
 fn seconds(samples: usize) -> f64 {
     samples as f64 / SAMPLE_RATE as f64
+}
+
+fn at(seconds: f64) -> usize {
+    (seconds * SAMPLE_RATE as f64) as usize
+}
+
+fn voice(source: Source, range: &Range<usize>, turns: &[Turn]) -> Option<usize> {
+    let main = || speakers::main_speaker(turns, seconds(range.start), seconds(range.end));
+    (source == Source::System).then(main).flatten()
+}
+
+/// Cuts where another voice takes over, but not into pieces too short to understand.
+fn cut_between_voices(ranges: Vec<Range<usize>>, turns: &[Turn]) -> Vec<Range<usize>> {
+    const SHORTEST: usize = SAMPLE_RATE as usize;
+    let changes: Vec<usize> = speakers::changes(turns).into_iter().map(at).collect();
+    let mut pieces = Vec::new();
+    for Range { mut start, end } in ranges {
+        for change in &changes {
+            if *change >= start + SHORTEST && change + SHORTEST <= end {
+                pieces.push(start..*change);
+                start = *change;
+            }
+        }
+        pieces.push(start..end);
+    }
+    pieces
+}
+
+/// Whether this is a short sound without a voice, such as the chime of a notification. The model
+/// makes up words for it.
+fn is_mere_sound(turns: &[Turn], range: &Range<usize>) -> bool {
+    const LONGEST: usize = 4 * SAMPLE_RATE as usize;
+    // Without any turn, nobody listened for voices.
+    !turns.is_empty() && range.len() < LONGEST && voice(Source::System, range, turns).is_none()
 }
 
 fn piece(index: usize) -> String {
@@ -211,6 +352,7 @@ fn with_macos(
     Scratch(work): &Scratch,
     mic: Vec<f32>,
     system: Vec<f32>,
+    turns: &[Turn],
 ) -> Result<Vec<Segment>> {
     let clean_mic = work.join("mic.wav");
     write_wav(&clean_mic, &mic)?;
@@ -233,6 +375,7 @@ fn with_macos(
                 source,
                 start: phrase.start,
                 end: phrase.end,
+                speaker: voice(source, &(at(phrase.start)..at(phrase.end)), turns),
                 text: phrase.text.trim().into(),
             });
         }
@@ -242,12 +385,12 @@ fn with_macos(
 
 /// The samples between two times in seconds, as far as there are any.
 fn within(samples: &[f32], start: f64, end: f64) -> &[f32] {
-    let at = |seconds: f64| ((seconds * SAMPLE_RATE as f64) as usize).min(samples.len());
-    &samples[at(start)..at(end).max(at(start))]
+    let start = at(start).min(samples.len());
+    &samples[start..at(end).clamp(start, samples.len())]
 }
 
 /// Stops the program when this one gives up on it.
-struct Running(Child);
+pub struct Running(pub Child);
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -275,7 +418,7 @@ impl Drop for Scratch {
     }
 }
 
-fn last_line(log: &[u8]) -> String {
+pub fn last_line(log: &[u8]) -> String {
     let log = String::from_utf8_lossy(log);
     log.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("no message").to_owned()
 }
@@ -283,6 +426,29 @@ fn last_line(log: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utterances_are_cut_where_the_voice_changes() {
+        let second = SAMPLE_RATE as usize;
+        let turn = |start, end, speaker| Turn { start, end, speaker };
+        let turns = [turn(0.0, 4.0, 0), turn(4.0, 9.0, 1), turn(9.6, 12.0, 0)];
+        let pieces = cut_between_voices(vec![0..10 * second, 11 * second..14 * second], &turns);
+        assert_eq!(pieces, [0..4 * second, 4 * second..10 * second, 11 * second..14 * second]);
+        assert!(is_mere_sound(&turns, &(13 * second..14 * second)));
+        assert!(!is_mere_sound(&turns, &(13 * second..20 * second)), "singing may go unnoticed");
+        assert!(!is_mere_sound(&[], &(13 * second..14 * second)));
+    }
+
+    #[test]
+    fn voices_without_a_segment_leave_no_gap() {
+        let segment =
+            |speaker| Segment {
+                source: Source::System, start: 0.0, end: 1.0, speaker, text: "はい".into()
+            };
+        let mut segments = [Some(2), None, Some(0), Some(2)].map(segment);
+        renumber(&mut segments);
+        assert_eq!(segments.map(|segment| segment.speaker), [Some(0), None, Some(1), Some(0)]);
+    }
 
     #[test]
     fn only_a_phrase_with_sound_under_it_counts() {

@@ -4,6 +4,7 @@
 
 - 自分のマイクと、相手の音声（PC から出る音）を別々に録音します。イヤホンを使っていても録音できます。
 - 会議に Bot を参加させたり、画面共有を操作したりする必要はありません。
+- 相手が何人かいるときは、声の違いで「相手 1」「相手 2」と分けます。名前も付けられます。
 - 音声認識も話者分離も PC の中で動きます。音声を外部に送ることはありません。
 - 文字起こしから、決まったこと、やること、話したことをまとめた議事録を作れます。PC に [Claude Code](https://code.claude.com/docs/ja/overview) か [Codex](https://developers.openai.com/codex/cli)（ChatGPT）が入っていて、ログインしてあれば、本人の契約のままアプリの中で作ります。どちらもなければ、ブラウザの Claude か ChatGPT に頼めます。
 - 文字起こしとメモが PC の外に出るのは、議事録を頼んだときと、[Artifact Share](https://artifactshare.com) に保存したときだけです。Artifact Share では、共有するまで自分だけが見られます。ブラウザの AI に頼むときは、AI が読めるように文字起こしを Artifact Share に保存します。Claude か ChatGPT に、Artifact Share をコネクタとして追加しておいてください。
@@ -23,7 +24,7 @@
 
 新しいバージョンが出ると、アプリが自動でダウンロードし、会議の一覧に「更新する」ボタンを出します。録音中や文字起こし中には出しません。Mac では、まだ Apple の署名がないので、更新のたびに録音の許可をもう一度聞かれることがあります。
 
-初回に、文字起こし用のデータを約 360 MB ダウンロードします。録音と文字起こしは次の場所に保存されます。アプリを削除しても残るので、不要になったらフォルダごと消してください。
+初回に、文字起こしと話者分離のデータを約 470 MB ダウンロードします。録音と文字起こしは次の場所に保存されます。アプリを削除しても残るので、不要になったらフォルダごと消してください。
 
 - Windows: `%LOCALAPPDATA%\com.artifactshare.meeting-recorder`
 - Mac: `~/Library/Application Support/com.artifactshare.meeting-recorder`

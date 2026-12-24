@@ -33,6 +33,9 @@ pub struct Meeting {
 pub struct Notes {
     pub title: String,
     pub memo: String,
+    /// The names of the voices in the system audio, by their number. Empty where there is none.
+    #[serde(default)]
+    pub speakers: Vec<String>,
 }
 
 /// What the app can put on Artifact Share.
@@ -171,7 +174,9 @@ mod tests {
             drop(library.recording(id).start().unwrap());
         }
         library.create().unwrap();
-        library.save_notes(900, &Notes { title: "定例".into(), memo: "議題".into() }).unwrap();
+        library
+            .save_notes(900, &Notes { title: "定例".into(), memo: "議題".into(), ..Notes::default() })
+            .unwrap();
         let meetings = library.meetings().unwrap();
         assert_eq!(meetings.iter().map(|m| m.id).collect::<Vec<_>>(), [1000, 900]);
         assert_eq!(meetings[1].title, "定例");
