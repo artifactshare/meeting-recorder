@@ -14,10 +14,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # Nobody debugs these builds, and without it they build faster and the cache is smaller.
-  CARGO_PROFILE_DEV_DEBUG: 0
-
 # The Mac is an Intel one, because GitHub runs out of Macs with Apple chips for hours. It builds the
 # app for Apple chips, but cannot start it. scripts/try-app.sh does that on a real Mac before a release.
 jobs:
@@ -28,6 +24,10 @@ jobs:
         os: [windows-latest, macos-26-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      # Nobody debugs these builds, and without it they build faster and the cache is smaller. It is
+      # not for the installer job, because it would keep that from the cache of Installers.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Linux'
