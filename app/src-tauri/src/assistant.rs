@@ -16,8 +16,8 @@ use anyhow::{Context, Result, bail};
 use meeting_recorder::folder::write_whole;
 use serde::{Deserialize, Serialize};
 
-use crate::library::MeetingId;
 use crate::tools::hide_console;
+use meeting_recorder::library::{MeetingId, Minutes};
 
 /// Long enough for a meeting of several hours.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
@@ -27,38 +27,6 @@ const PATIENCE: Duration = Duration::from_secs(15 * 60);
 pub enum Assistant {
     Claude,
     ChatGpt,
-}
-
-/// What the assistant answers. The app draws it, and makes the text for Artifact Share from it.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct Minutes {
-    pub overview: String,
-    pub decisions: Vec<Decision>,
-    pub todos: Vec<Todo>,
-    pub topics: Vec<Topic>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct Decision {
-    pub text: String,
-    /// The time in the recording as the transcript writes it, such as 12:31. An assistant may leave
-    /// it out.
-    pub at: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct Todo {
-    pub what: String,
-    pub who: String,
-    pub due: String,
-    pub at: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct Topic {
-    pub title: String,
-    pub points: Vec<String>,
-    pub at: Option<String>,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]

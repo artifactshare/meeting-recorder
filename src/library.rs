@@ -4,12 +4,10 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::folder::{RecordingFolder, Source, Status, write_whole};
+use crate::transcript::Segment;
 use anyhow::{Context, Result, ensure};
-use meeting_recorder::folder::{RecordingFolder, Status, write_whole};
-use meeting_recorder::transcript::Segment;
 use serde::{Deserialize, Serialize};
-
-use crate::assistant::Minutes;
 
 pub struct Library {
     root: PathBuf,
@@ -38,6 +36,62 @@ pub struct Notes {
     pub speakers: Vec<String>,
 }
 
+/// What the assistant answers. The app draws it, and makes the text for Artifact Share from it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Minutes {
+    pub overview: String,
+    pub decisions: Vec<Decision>,
+    pub todos: Vec<Todo>,
+    pub topics: Vec<Topic>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Decision {
+    pub text: String,
+    /// The time in the recording as the transcript writes it, such as 12:31. An assistant may leave
+    /// it out.
+    pub at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Todo {
+    pub what: String,
+    pub who: String,
+    pub due: String,
+    pub at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Topic {
+    pub title: String,
+    pub points: Vec<String>,
+    pub at: Option<String>,
+}
+
+/// A meeting as an AI on this PC reads it.
+#[derive(Serialize, Debug)]
+pub struct Document {
+    pub id: MeetingId,
+    /// In the time zone of this PC.
+    pub started: String,
+    pub seconds: Option<f64>,
+    /// Empty until the user gives one.
+    pub title: String,
+    pub memo: String,
+    /// Written by an assistant, if the user asked for it.
+    pub minutes: Option<Minutes>,
+    pub transcript: Vec<Line>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Line {
+    /// The time in the recording, such as 12:31 or 1:02:31.
+    pub at: String,
+    /// 自分 is the person at this PC. The others were heard from the PC.
+    pub who: String,
+    pub text: String,
+}
+
 /// What the app can put on Artifact Share.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -49,6 +103,17 @@ pub enum SharedText {
 impl Library {
     pub fn new(root: PathBuf) -> Self {
         Self { root }
+    }
+
+    /// The library of the installed app.
+    pub fn of_the_app() -> Result<Self> {
+        let data = if cfg!(windows) {
+            std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        } else {
+            std::env::home_dir().map(|home| home.join("Library/Application Support"))
+        };
+        let data = data.context("this user has no folder for the data of apps")?;
+        Ok(Self::new(data.join("com.artifactshare.meeting-recorder").join("meetings")))
     }
 
     pub fn path(&self, id: MeetingId) -> PathBuf {
@@ -110,6 +175,23 @@ impl Library {
         Ok(transcript.context("the meeting has no transcript yet")?.segments)
     }
 
+    pub fn document(&self, id: MeetingId) -> Result<Document> {
+        ensure!(self.path(id).exists(), "there is no meeting {id}");
+        let Meeting { title, seconds, .. } = self.meeting(id)?;
+        let Notes { memo, speakers, .. } = self.notes(id)?;
+        let segments = self.segments(id)?;
+        let minutes = self.minutes(id)?;
+        Ok(Document {
+            id,
+            started: started(id)?,
+            seconds,
+            title,
+            memo,
+            minutes,
+            transcript: lines(&segments, &speakers),
+        })
+    }
+
     /// Deletes the audio, the text and the notes for good.
     pub fn delete(&self, id: MeetingId) -> Result<()> {
         let status = self.recording(id).status()?;
@@ -143,6 +225,44 @@ impl Library {
 
     fn notes_path(&self, id: MeetingId) -> PathBuf {
         self.path(id).join("notes.json")
+    }
+}
+
+/// Such as 2026-12-25T10:00:00+09:00.
+pub fn started(id: MeetingId) -> Result<String> {
+    let time = jiff::Timestamp::from_millisecond(i64::try_from(id)?)?;
+    Ok(time.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string())
+}
+
+/// Names the voices as the app does in `format.ts`.
+fn lines(segments: &[Segment], names: &[String]) -> Vec<Line> {
+    let from_pc = || segments.iter().filter(|segment| segment.source == Source::System);
+    let several = from_pc().any(|segment| segment.speaker.is_some_and(|speaker| speaker > 0));
+    let who = |segment: &Segment| {
+        if segment.source == Source::Mic {
+            return "自分".to_owned();
+        }
+        let Some(speaker) = segment.speaker.or((!several).then_some(0)) else { return "相手".into() };
+        match names.get(speaker).map(|name| name.trim()).filter(|name| !name.is_empty()) {
+            Some(name) => name.into(),
+            None if several => format!("相手 {}", speaker + 1),
+            None => "相手".into(),
+        }
+    };
+    let line = |segment: &Segment| Line {
+        at: clock(segment.start as u64),
+        who: who(segment),
+        text: segment.text.clone(),
+    };
+    segments.iter().map(line).collect()
+}
+
+fn clock(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
     }
 }
 
@@ -180,6 +300,31 @@ mod tests {
         let meetings = library.meetings().unwrap();
         assert_eq!(meetings.iter().map(|m| m.id).collect::<Vec<_>>(), [1000, 900]);
         assert_eq!(meetings[1].title, "定例");
+    }
+
+    #[test]
+    fn lines_carry_the_names_that_the_user_gave() {
+        let segment = |source, start, speaker| Segment {
+            source,
+            start,
+            end: start + 1.0,
+            speaker,
+            text: "はい".into(),
+        };
+        let who = |segments: &[Segment], names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|name| (*name).into()).collect();
+            lines(segments, &names).into_iter().map(|line| line.who).collect::<Vec<_>>()
+        };
+        let several = [
+            segment(Source::Mic, 0.0, None),
+            segment(Source::System, 1.0, Some(0)),
+            segment(Source::System, 2.0, Some(1)),
+            segment(Source::System, 3751.9, None),
+        ];
+        assert_eq!(who(&several, &["", "田中"]), ["自分", "相手 1", "田中", "相手"]);
+        assert_eq!(who(&several[3..], &[]), ["相手"]);
+        assert_eq!(who(&several[3..], &["佐藤"]), ["佐藤"]);
+        assert_eq!(lines(&several, &[])[3].at, "1:02:31");
     }
 
     #[test]

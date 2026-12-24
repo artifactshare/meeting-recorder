@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use meeting_recorder::folder::Status;
 
-use crate::library::{Library, Meeting, MeetingId};
 use crate::model::{ModelState, Models};
 use crate::tools::{self, Speech};
+use meeting_recorder::library::{Library, Meeting, MeetingId};
 
 const TICK: Duration = Duration::from_millis(500);
 /// The first pieces include loading the model, so an earlier estimate would be far off.

@@ -3,7 +3,6 @@
 mod artifact_share;
 mod assistant;
 mod finisher;
-mod library;
 mod model;
 mod tools;
 mod updates;
@@ -20,12 +19,12 @@ use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_opener::open_url;
 
 use crate::artifact_share::{ArtifactShare, SignIn};
-use crate::assistant::{Assistant, Desk, Minutes, Work};
+use crate::assistant::{Assistant, Desk, Work};
 use crate::finisher::Finisher;
-use crate::library::{Library, Meeting, MeetingId, Notes, SharedText};
 use crate::model::{ModelState, Models};
 use crate::tools::Speech;
 use crate::updates::Updates;
+use meeting_recorder::library::{Library, Meeting, MeetingId, Minutes, Notes, SharedText};
 
 struct App {
     library: Library,

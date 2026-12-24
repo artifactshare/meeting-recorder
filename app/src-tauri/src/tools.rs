@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use meeting_recorder::folder::Status;
 
-use crate::library::{Library, MeetingId};
+use meeting_recorder::library::{Library, MeetingId};
 
 /// Where the programs that read speech and tell voices apart are, and their models.
 pub struct Speech {
