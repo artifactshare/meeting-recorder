@@ -101,22 +101,23 @@ pub fn main_speaker(turns: &[Turn], start: f64, end: f64) -> Option<usize> {
     most.filter(|(_, seconds)| *seconds > 0.0).map(|(speaker, _)| speaker)
 }
 
-/// The moments at which another voice takes over. Someone who only says "うん" while another goes on
-/// does not take over.
+/// The moments at which another voice takes over, or none is heard any more. Someone who only says
+/// "うん" while another goes on does not take over.
 pub fn changes(turns: &[Turn]) -> Vec<f64> {
+    /// The model misses a voice now and then. What follows must not count for the last speaker.
+    const NOBODY: f64 = 3.0;
     let mut changes = Vec::new();
     let mut last: Option<&Turn> = None;
-    for turn in turns {
-        if turn.end - turn.start < SHORTEST_TURN {
-            continue;
-        }
+    for turn in turns.iter().filter(|turn| turn.end - turn.start >= SHORTEST_TURN) {
         match last {
             Some(last) if turn.end <= last.end => continue,
+            Some(last) if turn.start - last.end >= NOBODY => changes.extend([last.end, turn.start]),
             Some(last) if turn.speaker != last.speaker => changes.push((last.end + turn.start) / 2.0),
             _ => {}
         }
         last = Some(turn);
     }
+    changes.extend(last.map(|last| last.end));
     changes
 }
 
@@ -158,6 +159,7 @@ mod tests {
             turn(14.2, 14.8, 0),
             turn(15.0, 20.0, 1),
         ];
-        assert_eq!(changes(&turns), [8.5]);
+        assert_eq!(changes(&turns), [8.5, 20.0]);
+        assert_eq!(changes(&[turn(0.0, 5.0, 0), turn(9.0, 12.0, 0)]), [5.0, 9.0, 12.0]);
     }
 }

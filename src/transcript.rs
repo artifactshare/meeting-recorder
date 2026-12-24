@@ -82,10 +82,9 @@ impl FromStr for Diarizer {
 }
 
 impl Diarizer {
-    /// How much of the whole work this is. Measured on a CPU, guessed for a GPU, which does this
-    /// faster than it reads speech.
+    /// How much of the whole work this is, measured on 4 cores and on an M5 Pro.
     fn share(&self) -> f64 {
-        if self.device == "cpu" { 0.4 } else { 0.2 }
+        if self.device == "cpu" { 0.4 } else { 0.1 }
     }
 
     fn turns(&self, folder: &RecordingFolder, Scratch(work): &Scratch, models: &Path) -> Result<Vec<Turn>> {
@@ -225,15 +224,12 @@ fn with_haas(
     for (source, samples) in [(Source::Mic, mic), (Source::System, system)] {
         let mut ranges = speech::utterances(&samples);
         if source == Source::System {
-            ranges = cut_between_voices(ranges, turns);
+            ranges = cut_between_voices(&samples, ranges, turns);
         }
         for range in ranges {
             let utterance = &samples[range.clone()];
             let talk = speech::talk(utterance);
             let talk = range.start + talk.start..range.start + talk.end;
-            if source == Source::System && is_mere_sound(turns, &talk) {
-                continue;
-            }
             write_wav(&work.join(piece(utterances.len())), utterance)?;
             utterances.push((source, talk));
         }
@@ -318,28 +314,25 @@ fn voice(source: Source, range: &Range<usize>, turns: &[Turn]) -> Option<usize> 
 }
 
 /// Cuts where another voice takes over, but not into pieces too short to understand.
-fn cut_between_voices(ranges: Vec<Range<usize>>, turns: &[Turn]) -> Vec<Range<usize>> {
+fn cut_between_voices(samples: &[f32], ranges: Vec<Range<usize>>, turns: &[Turn]) -> Vec<Range<usize>> {
     const SHORTEST: usize = SAMPLE_RATE as usize;
     let changes: Vec<usize> = speakers::changes(turns).into_iter().map(at).collect();
     let mut pieces = Vec::new();
-    for Range { mut start, end } in ranges {
-        for change in &changes {
-            if *change >= start + SHORTEST && change + SHORTEST <= end {
-                pieces.push(start..*change);
-                start = *change;
+    for Range { start: first, end } in ranges {
+        let utterance = &samples[first..end];
+        let speaks = |part: Range<usize>| {
+            part.len() >= SHORTEST && speech::holds_speech(utterance, part.start - first..part.end - first)
+        };
+        let mut start = first;
+        for change in changes.iter().copied().filter(|change| (first..end).contains(change)) {
+            if change > start && speaks(start..change) && speaks(change..end) {
+                pieces.push(start..change);
+                start = change;
             }
         }
         pieces.push(start..end);
     }
     pieces
-}
-
-/// Whether this is a short sound without a voice, such as the chime of a notification. The model
-/// makes up words for it.
-fn is_mere_sound(turns: &[Turn], range: &Range<usize>) -> bool {
-    const LONGEST: usize = 4 * SAMPLE_RATE as usize;
-    // Without any turn, nobody listened for voices.
-    !turns.is_empty() && range.len() < LONGEST && voice(Source::System, range, turns).is_none()
 }
 
 fn piece(index: usize) -> String {
@@ -432,11 +425,17 @@ mod tests {
         let second = SAMPLE_RATE as usize;
         let turn = |start, end, speaker| Turn { start, end, speaker };
         let turns = [turn(0.0, 4.0, 0), turn(4.0, 9.0, 1), turn(9.6, 12.0, 0)];
-        let pieces = cut_between_voices(vec![0..10 * second, 11 * second..14 * second], &turns);
-        assert_eq!(pieces, [0..4 * second, 4 * second..10 * second, 11 * second..14 * second]);
-        assert!(is_mere_sound(&turns, &(13 * second..14 * second)));
-        assert!(!is_mere_sound(&turns, &(13 * second..20 * second)), "singing may go unnoticed");
-        assert!(!is_mere_sound(&[], &(13 * second..14 * second)));
+        // Someone talks all the time, except for the last seconds of the first utterance.
+        let samples: Vec<f32> =
+            (0..14 * second)
+                .map(|at| {
+                    if (8 * second..11 * second).contains(&at) { 0.0 } else { 0.1 * (at as f32 * 0.3).sin() }
+                })
+                .collect();
+        let pieces = cut_between_voices(&samples, vec![0..11 * second, 11 * second..14 * second], &turns);
+        let ends = [0, 4, 11, 12, 14].map(|at| at * second);
+        // Nobody was heard after 12 seconds. The silence from 8 seconds on is no piece of its own.
+        assert_eq!(pieces, [ends[0]..ends[1], ends[1]..ends[2], ends[2]..ends[3], ends[3]..ends[4]]);
     }
 
     #[test]
