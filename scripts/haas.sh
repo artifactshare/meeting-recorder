@@ -5,7 +5,11 @@ set -euo pipefail
 
 out=$1
 work=$RUNNER_TEMP/haas
-[[ $RUNNER_OS == Windows ]] && work=$(cygpath -m "$work")
+check=(shasum -a 256 -c)
+if [[ $RUNNER_OS == Windows ]]; then
+  work=$(cygpath -m "$work")
+  check=(sha256sum -c)
+fi
 mkdir -p "$work"
 
 commit=e8764a8b01a3db66b1260eb43b424c3a3536828a
@@ -13,7 +17,7 @@ source=$work/Haas-ASR-$commit/ondevice/gguf
 
 download() { # url, sha256, file
   curl -fsSL --retry 3 -o "$work/$3" "$1"
-  (cd "$work" && echo "$2  $3" | if command -v sha256sum >/dev/null; then sha256sum -c; else shasum -a 256 -c; fi)
+  (cd "$work" && echo "$2  $3" | "${check[@]}")
 }
 
 build() { # name, folder of the program, more options for cmake
