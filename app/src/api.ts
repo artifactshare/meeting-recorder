@@ -24,9 +24,21 @@ export type Setup = {
   signed_in: boolean
 }
 
-export type Notes = { title: string; memo: string }
+export type Notes = {
+  title: string
+  memo: string
+  /** The names of the voices in the system audio, by their number. Empty where there is none. */
+  speakers: string[]
+}
 
-export type Segment = { source: 'mic' | 'system'; start: number; end: number; text: string }
+export type Segment = {
+  source: 'mic' | 'system'
+  start: number
+  end: number
+  /** The number of the voice, from 0, if it was told apart. */
+  speaker?: number | null
+  text: string
+}
 
 export type Detail = { notes: Notes; segments: Segment[]; audio: [string, string]; transcript_shared: boolean; minutes_shared: boolean }
 

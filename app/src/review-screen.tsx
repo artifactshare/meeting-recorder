@@ -2,7 +2,7 @@ import { PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 
 import { type Detail, type Meeting, type SharedText, deleteMeeting, loadDetail, openShared } from './api'
-import { clock, duration, markdown, minutesMarkdown, plainText, speaker, startedAt, titleOf } from './format'
+import { clock, duration, markdown, minutesMarkdown, namer, plainText, startedAt, titleOf, voicesIn } from './format'
 import { AskedScreen, MinutesDocument, MinutesPanel, type Request, useMinutes } from './minutes'
 import { Button, CopyButton, ErrorNote, MemoField, TitleField, TopBar, useNotes } from './parts'
 
@@ -32,6 +32,7 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
 
   const title = titleOf({ id: meeting.id, title: notes?.title ?? meeting.title })
   const segments = detail?.segments ?? []
+  const nameOf = namer(segments, notes?.speakers ?? [])
   const playing = segments.findLast((s) => s.start <= player.time)
 
   const asked = (next: Request) => {
@@ -56,7 +57,7 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
         <CopyButton
           key={shown}
           label={shown === 'minutes' ? '議事録をコピー' : '文字起こしをコピー'}
-          text={() => (shown === 'minutes' && document ? document() : plainText(title, segments, notes?.memo ?? ''))}
+          text={() => (shown === 'minutes' && document ? document() : plainText(title, segments, notes))}
           disabled={!detail}
         />
       </TopBar>
@@ -81,6 +82,13 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
           )}
           {written && shown === 'minutes' && <MinutesDocument minutes={written} onPlay={player.playFrom} />}
           {shown === 'transcript' && detail && segments.length === 0 && <p className="empty">話し声は見つかりませんでした</p>}
+          {shown === 'transcript' && notes && (
+            <VoiceNames
+              voices={voicesIn(segments)}
+              names={notes.speakers}
+              onChange={(speakers) => change({ speakers })}
+            />
+          )}
           {shown === 'transcript' && (
             <ol>
               {segments.map((segment) => (
@@ -96,7 +104,7 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
                   >
                     {clock(segment.start)}
                   </button>
-                  <span className={`speaker ${segment.source}`}>{speaker(segment.source)}</span>
+                  <span className={`speaker ${segment.source}`}>{nameOf(segment)}</span>
                   <p>{segment.text}</p>
                 </li>
               ))}
@@ -113,7 +121,7 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
             minutes={minutes}
             shared={detail?.minutes_shared ?? false}
             transcript={
-              notes && segments.length > 0 ? () => markdown(meeting, title, segments, notes.memo) : undefined
+              notes && segments.length > 0 ? () => markdown(meeting, title, segments, notes) : undefined
             }
             document={document}
             onAsked={asked}
@@ -122,6 +130,29 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
         </aside>
       </main>
     </>
+  )
+}
+
+/** Lets the user name the voices from the PC. The transcript shows the names at once. */
+function VoiceNames({ voices, names, onChange }: {
+  voices: string[]
+  names: string[]
+  onChange: (names: string[]) => void
+}) {
+  if (voices.length === 0) return null
+  return (
+    <div className="voice-names" role="group" aria-labelledby="voice-names">
+      <span id="voice-names">相手の名前</span>
+      {voices.map((voice, i) => (
+        <input
+          key={voice}
+          aria-label={`${voice}の名前`}
+          value={names[i] ?? ''}
+          placeholder={voice}
+          onChange={(e) => onChange(voices.map((_, j) => (j === i ? e.target.value : (names[j] ?? ''))))}
+        />
+      ))}
+    </div>
   )
 }
 

@@ -10,9 +10,10 @@ use meeting_recorder::folder::Status;
 
 use crate::library::{Library, MeetingId};
 
-/// Where the speech runtime and its models are.
+/// Where the programs that read speech and tell voices apart are, and their models.
 pub struct Speech {
     pub runtimes: PathBuf,
+    pub speakers: PathBuf,
     pub models: PathBuf,
 }
 
@@ -67,16 +68,18 @@ pub fn record(library: &Library, limit: Option<Duration>) -> Result<MeetingId> {
 pub fn transcribe(folder: &Path, speech: &Speech) -> Result<Child> {
     let mut command = tool()?;
     command.arg("transcribe").arg(folder).arg("--models").arg(&speech.models);
-    let engines = if cfg!(target_os = "macos") {
+    let on = |device: &str, folder: &Path| format!("{device}={}", folder.display());
+    if cfg!(target_os = "macos") {
         let app = std::env::current_exe()?;
         let programs = app.parent().context("the app has no folder")?;
-        vec![format!("metal={}", programs.display()), "macos".into()]
+        let speakers = speech.speakers.join("metal");
+        command.args(["--engine", &on("metal", programs), "--engine", "macos"]);
+        command.args(["--speakers", &on("metal", &speakers), "--speakers", &on("cpu", &speakers)]);
     } else {
-        let devices = if cfg!(windows) { &["vulkan", "cpu"][..] } else { &["cpu"] };
-        devices.iter().map(|device| format!("{device}={}", speech.runtimes.join(device).display())).collect()
-    };
-    for engine in engines {
-        command.arg("--engine").arg(engine);
+        for device in if cfg!(windows) { &["vulkan", "cpu"][..] } else { &["cpu"] } {
+            command.arg("--engine").arg(on(device, &speech.runtimes.join(device)));
+            command.arg("--speakers").arg(on(device, &speech.speakers.join(device)));
+        }
     }
     command.stderr(Stdio::piped()).spawn().context("cannot start the transcriber")
 }

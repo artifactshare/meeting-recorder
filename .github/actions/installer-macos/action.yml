@@ -34,6 +34,8 @@ runs:
       shell: bash
       env:
         MACOSX_DEPLOYMENT_TARGET: "26.0"
+    - run: scripts/speakers.sh app/src-tauri/binaries/speakers
+      shell: bash
     - run: pnpm install --frozen-lockfile
       working-directory: app
       shell: bash
@@ -62,7 +64,7 @@ runs:
         app="/tmp/dmg/Meeting Recorder.app"
         codesign --verify --deep --strict "$app"
         plutil -p "$app/Contents/Info.plist" | grep UsageDescription
-        for program in "$app/Contents/MacOS/"*; do lipo "$program" -verify_arch arm64; done
+        for program in "$app/Contents/MacOS/"* "$app/Contents/Resources/speakers/metal/bin/nemo-speech"; do lipo "$program" -verify_arch arm64; done
         test -x "$app/Contents/MacOS/macos-speech"
         ls -l "$app/Contents/Resources/notices"
         hdiutil detach /tmp/dmg

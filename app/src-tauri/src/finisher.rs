@@ -10,7 +10,7 @@ use anyhow::Result;
 use meeting_recorder::folder::Status;
 
 use crate::library::{Library, Meeting, MeetingId};
-use crate::model::{Model, ModelState};
+use crate::model::{ModelState, Models};
 use crate::tools::{self, Speech};
 
 const TICK: Duration = Duration::from_millis(500);
@@ -38,7 +38,7 @@ struct Running {
 
 impl Finisher {
     /// Runs for as long as the app.
-    pub fn run(&self, library: &Library, speech: &Speech, model: &Model) {
+    pub fn run(&self, library: &Library, speech: &Speech, model: &Models) {
         loop {
             if let Err(error) = self.tick(library, speech, model) {
                 eprintln!("{error:#}");
@@ -47,7 +47,7 @@ impl Finisher {
         }
     }
 
-    fn tick(&self, library: &Library, speech: &Speech, model: &Model) -> Result<()> {
+    fn tick(&self, library: &Library, speech: &Speech, model: &Models) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         if state.paused {
             return Ok(());

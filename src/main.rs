@@ -4,7 +4,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 
 use meeting_recorder::folder::RecordingFolder;
-use meeting_recorder::transcript::{self, Engine};
+use meeting_recorder::transcript::{self, Diarizer, Engine};
 use meeting_recorder::{capture, check, job};
 
 #[derive(Parser)]
@@ -40,6 +40,10 @@ enum Command {
         engines: Vec<Engine>,
         #[arg(long)]
         models: PathBuf,
+        /// Tell the voices of the system audio apart with this device and NeMo-Speech.cpp release, such
+        /// as `cpu=DIR`. Give several, and the first that works is used.
+        #[arg(long)]
+        speakers: Vec<Diarizer>,
     },
     /// Record while transcribing the sample audio, then write a report.
     Check(check::Options),
@@ -60,10 +64,10 @@ fn main() -> anyhow::Result<()> {
         Command::Stop { folder } => RecordingFolder::new(folder).request_stop(),
         Command::Status { folder } => print(&RecordingFolder::new(folder).status()?),
         Command::Recover { folder } => print(&RecordingFolder::new(folder).recover()?),
-        Command::Transcribe { folder, engines, models } => {
+        Command::Transcribe { folder, engines, models, speakers } => {
             job::stop_children_with_this_process()?;
             job::fail_without_a_dialog();
-            print(&transcript::transcribe(&RecordingFolder::new(folder), &engines, &models)?)
+            print(&transcript::transcribe(&RecordingFolder::new(folder), &engines, &models, &speakers)?)
         }
         Command::Check(options) => check::run(&options),
     }
