@@ -212,13 +212,17 @@ fn program(assistant: Assistant) -> Option<PathBuf> {
         Assistant::Claude => "claude",
         Assistant::ChatGpt => "codex",
     };
+    installed(name).or_else(|| inside_desktop_app(assistant))
+}
+
+/// The command line program of this name.
+pub fn installed(name: &str) -> Option<PathBuf> {
     let names: Vec<String> =
         if cfg!(windows) { vec![format!("{name}.exe"), format!("{name}.cmd")] } else { vec![name.into()] };
-    let installed = folders()
+    folders()
         .into_iter()
         .flat_map(|folder| names.iter().map(move |name| folder.join(name)).collect::<Vec<_>>())
-        .find(|path| path.is_file());
-    installed.or_else(|| inside_desktop_app(assistant))
+        .find(|path| path.is_file())
 }
 
 /// Where command line programs are. An app that was not started from a terminal gets a short PATH on

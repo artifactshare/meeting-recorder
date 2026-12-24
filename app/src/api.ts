@@ -88,6 +88,12 @@ export const writeMinutes = (id: number, assistant: Assistant, request: string) 
   invoke<void>('write_minutes', { id, assistant, request })
 export const stopMinutes = (id: number) => invoke<void>('stop_minutes', { id })
 
+/** The AI agents on this PC, and whether they know how to read the meetings. */
+export type AgentSkill = { agents: string[]; installed: boolean }
+export const loadAgentSkill = () => invoke<AgentSkill>('agent_skill')
+export const installAgentSkill = () => invoke<void>('install_agent_skill')
+export const removeAgentSkill = () => invoke<void>('remove_agent_skill')
+
 /** Opens a chat in the browser with `prompt` in its input field. */
 export const askAssistant = (assistant: Assistant, prompt: string) => invoke<void>('ask_assistant', { assistant, prompt })
 

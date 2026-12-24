@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::folder::{RecordingFolder, Source, Status, write_whole};
+use crate::folder::{RecordingFolder, Status, write_whole};
 use crate::transcript::Segment;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -68,30 +68,6 @@ pub struct Topic {
     pub at: Option<String>,
 }
 
-/// A meeting as an AI on this PC reads it.
-#[derive(Serialize, Debug)]
-pub struct Document {
-    pub id: MeetingId,
-    /// In the time zone of this PC.
-    pub started: String,
-    pub seconds: Option<f64>,
-    /// Empty until the user gives one.
-    pub title: String,
-    pub memo: String,
-    /// Written by an assistant, if the user asked for it.
-    pub minutes: Option<Minutes>,
-    pub transcript: Vec<Line>,
-}
-
-#[derive(Serialize, Debug, PartialEq)]
-pub struct Line {
-    /// The time in the recording, such as 12:31 or 1:02:31.
-    pub at: String,
-    /// 自分 is the person at this PC. The others were heard from the PC.
-    pub who: String,
-    pub text: String,
-}
-
 /// What the app can put on Artifact Share.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -147,7 +123,25 @@ impl Library {
         Ok(ids.into_iter().filter_map(read).filter(started).collect())
     }
 
-    fn meeting(&self, id: MeetingId) -> Result<Meeting> {
+    /// Makes the folder, so that a program which does not see it knows that something hides it.
+    pub fn prepare(&self) -> Result<()> {
+        Ok(std::fs::create_dir_all(&self.root)?)
+    }
+
+    /// Fails where `meetings` would only find none, because the folder does not exist or is hidden, as
+    /// in the sandbox of an AI agent.
+    pub fn ensure_visible(&self) -> Result<()> {
+        std::fs::read_dir(&self.root).map(drop).with_context(|| {
+            format!(
+                "cannot see the folder of the meetings, so this does not tell whether there are any. \
+                 In a sandbox, run this again outside of it. Otherwise, start the Meeting Recorder app once. \
+                 The folder is {}",
+                self.root.display()
+            )
+        })
+    }
+
+    pub fn meeting(&self, id: MeetingId) -> Result<Meeting> {
         let folder = self.recording(id);
         let read = || -> Result<Meeting> {
             let status = folder.status()?;
@@ -173,23 +167,6 @@ impl Library {
     pub fn segments(&self, id: MeetingId) -> Result<Vec<Segment>> {
         let transcript = self.recording(id).transcript()?;
         Ok(transcript.context("the meeting has no transcript yet")?.segments)
-    }
-
-    pub fn document(&self, id: MeetingId) -> Result<Document> {
-        ensure!(self.path(id).exists(), "there is no meeting {id}");
-        let Meeting { title, seconds, .. } = self.meeting(id)?;
-        let Notes { memo, speakers, .. } = self.notes(id)?;
-        let segments = self.segments(id)?;
-        let minutes = self.minutes(id)?;
-        Ok(Document {
-            id,
-            started: started(id)?,
-            seconds,
-            title,
-            memo,
-            minutes,
-            transcript: lines(&segments, &speakers),
-        })
     }
 
     /// Deletes the audio, the text and the notes for good.
@@ -228,44 +205,6 @@ impl Library {
     }
 }
 
-/// Such as 2026-12-25T10:00:00+09:00.
-pub fn started(id: MeetingId) -> Result<String> {
-    let time = jiff::Timestamp::from_millisecond(i64::try_from(id)?)?;
-    Ok(time.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string())
-}
-
-/// Names the voices as the app does in `format.ts`.
-fn lines(segments: &[Segment], names: &[String]) -> Vec<Line> {
-    let from_pc = || segments.iter().filter(|segment| segment.source == Source::System);
-    let several = from_pc().any(|segment| segment.speaker.is_some_and(|speaker| speaker > 0));
-    let who = |segment: &Segment| {
-        if segment.source == Source::Mic {
-            return "自分".to_owned();
-        }
-        let Some(speaker) = segment.speaker.or((!several).then_some(0)) else { return "相手".into() };
-        match names.get(speaker).map(|name| name.trim()).filter(|name| !name.is_empty()) {
-            Some(name) => name.into(),
-            None if several => format!("相手 {}", speaker + 1),
-            None => "相手".into(),
-        }
-    };
-    let line = |segment: &Segment| Line {
-        at: clock(segment.start as u64),
-        who: who(segment),
-        text: segment.text.clone(),
-    };
-    segments.iter().map(line).collect()
-}
-
-fn clock(seconds: u64) -> String {
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes:02}:{seconds:02}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +229,9 @@ mod tests {
     fn meetings_are_listed_newest_first_with_their_titles() {
         let Temp(library) = &Temp::new("list");
         assert!(library.meetings().unwrap().is_empty());
+        assert!(library.ensure_visible().is_err());
+        library.prepare().unwrap();
+        library.ensure_visible().unwrap();
         for id in [900, 1000] {
             drop(library.recording(id).start().unwrap());
         }
@@ -300,31 +242,6 @@ mod tests {
         let meetings = library.meetings().unwrap();
         assert_eq!(meetings.iter().map(|m| m.id).collect::<Vec<_>>(), [1000, 900]);
         assert_eq!(meetings[1].title, "定例");
-    }
-
-    #[test]
-    fn lines_carry_the_names_that_the_user_gave() {
-        let segment = |source, start, speaker| Segment {
-            source,
-            start,
-            end: start + 1.0,
-            speaker,
-            text: "はい".into(),
-        };
-        let who = |segments: &[Segment], names: &[&str]| {
-            let names: Vec<String> = names.iter().map(|name| (*name).into()).collect();
-            lines(segments, &names).into_iter().map(|line| line.who).collect::<Vec<_>>()
-        };
-        let several = [
-            segment(Source::Mic, 0.0, None),
-            segment(Source::System, 1.0, Some(0)),
-            segment(Source::System, 2.0, Some(1)),
-            segment(Source::System, 3751.9, None),
-        ];
-        assert_eq!(who(&several, &["", "田中"]), ["自分", "相手 1", "田中", "相手"]);
-        assert_eq!(who(&several[3..], &[]), ["相手"]);
-        assert_eq!(who(&several[3..], &["佐藤"]), ["佐藤"]);
-        assert_eq!(lines(&several, &[])[3].at, "1:02:31");
     }
 
     #[test]

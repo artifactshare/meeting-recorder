@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod check;
+pub mod document;
 mod echo;
 pub mod folder;
 pub mod job;

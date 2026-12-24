@@ -16,7 +16,7 @@ export function UpdateNotice() {
     }
   }
   return (
-    <section className="update" aria-labelledby="update">
+    <section className="offer" aria-labelledby="update">
       <div>
         <h2 id="update">新しいバージョンがあります</h2>
         <p>更新すると、アプリがいったん閉じて開き直します。録音した会議はそのまま残ります</p>

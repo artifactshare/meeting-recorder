@@ -61,6 +61,13 @@ runs:
         & "$app/meeting-recorder.exe" transcribe 会議 --models モデル --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu" --speakers "vulkan=$app/speakers/vulkan" --speakers "cpu=$app/speakers/cpu"
         if ($LASTEXITCODE -ne 0) { exit 1 }
         if (-not (Select-String '"speaker": 0' 会議/transcript.json)) { throw 'the voices were not told apart' }
+        New-Item -ItemType Directory -Force "$HOME/.claude" | Out-Null
         $running = Start-Process -PassThru "$app/meeting-recorder-app.exe"
+        ./scripts/press.ps1 読めるようにする -Press
+        Start-Sleep 3
+        $skill = Get-Content -Raw -Encoding UTF8 "$HOME/.claude/skills/meeting-recorder/SKILL.md"
+        $lines = Invoke-Expression ([regex]::Match($skill, 'PowerShell: `(.+?)`').Groups[1].Value + ' meetings --json')
+        if ($LASTEXITCODE -ne 0) { throw 'the command in the skill for AI agents does not work' }
+        $lines
         ./scripts/press.ps1 録音を始める
         Stop-Process $running
