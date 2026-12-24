@@ -22,7 +22,7 @@ case "$(uname -s) $(uname -m)" in
     ;;
   Darwin*)
     # There is no download for Intel Macs. This does nothing when it is already there.
-    cargo install --locked --version "$version" --root "$tool" cargo-about
+    cargo install --locked --version "$version" --root "$tool" --features cli cargo-about
     ;;
   *)
     download x86_64-pc-windows-msvc 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02 sha256sum -c
