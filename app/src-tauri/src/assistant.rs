@@ -259,7 +259,10 @@ fn folders() -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     if let Some(home) = std::env::home_dir() {
-        folders.extend([".local/bin", ".claude/local", ".npm-global/bin"].map(|folder| home.join(folder)));
+        folders.extend(
+            [".local/bin", ".claude/local", ".npm-global/bin", ".local/share/mise/shims"]
+                .map(|folder| home.join(folder)),
+        );
     }
     if cfg!(target_os = "macos") {
         folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
@@ -321,7 +324,7 @@ fn newest(root: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     let mut found = Vec::new();
-    collect(root, &name.into(), 5, &mut found);
+    collect(root, &name.into(), 6, &mut found);
     found.into_iter().max().map(|(_, path)| path)
 }
 
@@ -350,7 +353,8 @@ mod tests {
     fn the_newest_program_is_taken() {
         let folder = Scratch::new().unwrap();
         for (version, age) in [("2.1.9", 100), ("2.1.10", 50)] {
-            let path = folder.0.join(version).join("build");
+            // As deep as inside the Claude app on macOS.
+            let path = folder.0.join(version).join("build/claude.app/Contents/MacOS");
             std::fs::create_dir_all(&path).unwrap();
             let file = std::fs::File::create(path.join("claude")).unwrap();
             file.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
