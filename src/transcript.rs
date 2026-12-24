@@ -1,11 +1,11 @@
 //! Writes the transcript of a finished recording.
 
 use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -14,9 +14,9 @@ use crate::folder::{RecordingFolder, Source};
 use crate::track::{SAMPLE_RATE, read_wav, write_wav};
 use crate::{echo, macos_speech, speech};
 
-pub const FINAL_MODEL: &str = "parakeet-tdt_ctc-0.6b-ja-dialogue-q8_0.gguf";
-/// How often the progress is written.
-const PROGRESS: Duration = Duration::from_millis(500);
+pub const FINAL_MODEL: &str = "haas-ja-v1.5-q4_k.gguf";
+/// The runtime keeps all audio of a run in memory, and Windows limits the length of a command line.
+const UTTERANCES_PER_RUN: usize = 100;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Transcript {
@@ -35,11 +35,11 @@ pub struct Segment {
     pub text: String,
 }
 
-/// `macos`, or the device and folder of a NeMo-Speech.cpp runtime, such as `vulkan=C:\nemo`.
+/// `macos`, or the device and folder of a Haas runtime, such as `vulkan=C:\haas`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Engine {
     Macos,
-    Nemo { device: String, runtime: PathBuf },
+    Haas { device: String, runtime: PathBuf },
 }
 
 impl FromStr for Engine {
@@ -49,7 +49,7 @@ impl FromStr for Engine {
         match text.split_once('=') {
             None if text == "macos" => Ok(Self::Macos),
             Some((device @ ("cpu" | "vulkan" | "metal"), runtime)) => {
-                Ok(Self::Nemo { device: device.into(), runtime: runtime.into() })
+                Ok(Self::Haas { device: device.into(), runtime: runtime.into() })
             }
             _ => Err("expected macos, cpu=DIR, vulkan=DIR or metal=DIR".into()),
         }
@@ -65,7 +65,7 @@ impl Engine {
     fn name(&self) -> &str {
         match self {
             Self::Macos => "macos",
-            Self::Nemo { device, .. } => device,
+            Self::Haas { device, .. } => device,
         }
     }
 
@@ -78,7 +78,7 @@ impl Engine {
         echo::remove(&mut mic, &system);
         match self {
             Self::Macos => with_macos(folder, &work, mic, system),
-            Self::Nemo { device, runtime } => with_nemo(folder, &work, runtime, device, models, mic, system),
+            Self::Haas { device, runtime } => with_haas(folder, &work, runtime, device, models, mic, system),
         }
     }
 }
@@ -105,8 +105,8 @@ pub fn transcribe(folder: &RecordingFolder, engines: &[Engine], models: &Path) -
     bail!("no engine could transcribe the recording\n{}", failures.join("\n"))
 }
 
-/// Sends every utterance of both sides through one run of the runtime, which loads the model once.
-fn with_nemo(
+/// Cuts both sides into utterances and lets the runtime read them.
+fn with_haas(
     folder: &RecordingFolder,
     Scratch(work): &Scratch,
     runtime: &Path,
@@ -115,66 +115,62 @@ fn with_nemo(
     mic: Vec<f32>,
     system: Vec<f32>,
 ) -> Result<Vec<Segment>> {
-    let (pieces, texts, log) = (work.join("pieces"), work.join("texts"), work.join("log.txt"));
-    std::fs::create_dir(&pieces)?;
     let mut utterances: Vec<(Source, Range<usize>)> = Vec::new();
     for (source, samples) in [(Source::Mic, mic), (Source::System, system)] {
         for range in speech::utterances(&samples) {
             let utterance = &samples[range.clone()];
-            write_wav(&pieces.join(format!("{:06}.wav", utterances.len())), utterance)?;
+            write_wav(&work.join(piece(utterances.len())), utterance)?;
             let talk = speech::talk(utterance);
             utterances.push((source, range.start + talk.start..range.start + talk.end));
         }
     }
-    if utterances.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut runtime = Running(
-        Command::new(runtime.join("bin").join("nemo-speech"))
-            .arg("transcribe")
-            .arg(&pieces)
-            .arg("--output-dir")
-            .arg(&texts)
-            .arg("--model")
-            .arg(models.join(FINAL_MODEL))
-            .args(["--device", device, "--concurrency", "1", "--no-batching"])
-            // The runtime of a killed transcriber may still be writing here.
-            .arg("--force")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(File::create(&log)?)
-            .spawn()
-            .context("cannot start nemo-speech")?,
-    );
-    let length = |utterances: &[(Source, Range<usize>)]| -> usize {
-        utterances.iter().map(|(_, range)| range.len()).sum()
-    };
-    let status = loop {
-        if let Some(status) = runtime.0.try_wait()? {
-            break status;
-        }
-        // The runtime takes the files in order and writes each text when it is done.
-        let done = std::fs::read_dir(&texts).map_or(0, Iterator::count).min(utterances.len());
-        let share = length(&utterances[..done]) as f64 / length(&utterances) as f64;
-        std::fs::write(folder.progress_path(), format!("{share:.3}"))?;
-        std::thread::sleep(PROGRESS);
-    };
-    ensure!(status.success(), "nemo-speech stopped: {}", last_line(&std::fs::read(&log)?));
+    let total: usize = utterances.iter().map(|(_, range)| range.len()).sum();
+    let (mut segments, mut done) = (Vec::new(), 0);
     let seconds = |sample: usize| sample as f64 / SAMPLE_RATE as f64;
-    utterances
-        .into_iter()
-        .enumerate()
-        .map(|(i, (source, range))| {
-            let text = std::fs::read_to_string(texts.join(format!("{i:06}.txt")))
-                .context("nemo-speech left out an utterance")?;
-            Ok(Segment {
-                source,
-                start: seconds(range.start),
-                end: seconds(range.end),
-                text: text.trim().into(),
-            })
-        })
-        .collect()
+    let mut say = |text: &str| -> Result<()> {
+        let (source, range) = utterances.get(segments.len()).context("haas-gguf wrote too much")?;
+        segments.push(Segment {
+            source: *source,
+            start: seconds(range.start),
+            end: seconds(range.end),
+            text: text.trim().into(),
+        });
+        done += range.len();
+        Ok(std::fs::write(folder.progress_path(), format!("{:.3}", done as f64 / total as f64))?)
+    };
+
+    let log = work.join("log.txt");
+    let pieces: Vec<String> = (0..utterances.len()).map(piece).collect();
+    for pieces in pieces.chunks(UTTERANCES_PER_RUN) {
+        let mut runtime = Running(
+            Command::new(std::path::absolute(runtime)?.join("haas-gguf"))
+                .current_dir(work)
+                .arg("--model")
+                .arg(std::path::absolute(models)?.join(FINAL_MODEL))
+                // `intended` leaves out fillers and restarts.
+                .args(["--backend", device, "--threads", "4", "--mode", "intended"])
+                .args(pieces)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(File::create(&log)?)
+                .spawn()
+                .context("cannot start haas-gguf")?,
+        );
+        let mut read = 0;
+        for line in BufReader::new(runtime.0.stdout.take().context("haas-gguf has no output")?).lines() {
+            let line = line?;
+            // With several files, each text follows the name of its file.
+            say(line.split_once('\t').map_or(line.as_str(), |(_, text)| text))?;
+            read += 1;
+        }
+        ensure!(runtime.0.wait()?.success(), "haas-gguf stopped: {}", last_line(&std::fs::read(&log)?));
+        ensure!(read == pieces.len(), "haas-gguf read {read} of {} utterances", pieces.len());
+    }
+    Ok(segments)
+}
+
+fn piece(index: usize) -> String {
+    format!("{index:06}.wav")
 }
 
 /// The recognizer of macOS finds the utterances by itself, so it gets the whole tracks.
@@ -269,8 +265,8 @@ mod tests {
     #[test]
     fn an_engine_is_macos_or_a_device_with_its_runtime() {
         assert_eq!("macos".parse(), Ok(Engine::Macos));
-        let nemo = Engine::Nemo { device: "vulkan".into(), runtime: r"C:\nemo".into() };
-        assert_eq!(r"vulkan=C:\nemo".parse(), Ok(nemo));
+        let haas = Engine::Haas { device: "vulkan".into(), runtime: r"C:\haas".into() };
+        assert_eq!(r"vulkan=C:\haas".parse(), Ok(haas));
         assert!("vulkan".parse::<Engine>().is_err() && "tpu=x".parse::<Engine>().is_err());
     }
 }

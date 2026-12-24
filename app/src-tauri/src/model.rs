@@ -13,7 +13,8 @@ use reqwest::header::RANGE;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-const MODELS: &str = include_str!("../../../models.txt");
+const URL: &str = "https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF/resolve/eee41edbda83f73f995d07d05a6e4444dbb32255/haas-ja-v1.5-q4_k.gguf";
+const SHA256: &str = "fe234ae245c963b980c11db1a4f77bac202442d73224baa2846b5e2748f1a820";
 const RETRY_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -49,19 +50,14 @@ impl Model {
     }
 
     /// Returns once the model is ready.
-    pub fn download(&self) -> Result<()> {
-        let (sha256, url) = MODELS
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .find(|(_, url)| url.ends_with(FINAL_MODEL))
-            .context("models.txt does not list the model")?;
+    pub fn download(&self) {
         let mut share = 0.0;
         while self.state() != ModelState::Ready {
             let progress = |now| {
                 share = now;
                 *self.state.lock().unwrap() = ModelState::Downloading { share };
             };
-            let next = match fetch(url, sha256, &self.path, progress) {
+            let next = match fetch(URL, SHA256, &self.path, progress) {
                 Ok(()) => ModelState::Ready,
                 Err(error) => {
                     eprintln!("cannot download the model: {error:#}");
@@ -73,8 +69,22 @@ impl Model {
                 std::thread::sleep(RETRY_AFTER);
             }
         }
-        Ok(())
+        if let Err(error) = delete_others(&self.path) {
+            eprintln!("cannot delete the previous model: {error:#}");
+        }
     }
+}
+
+/// Deletes the models of earlier versions of the app.
+fn delete_others(model: &Path) -> io::Result<()> {
+    let folder = model.parent().filter(|folder| folder.exists());
+    for file in folder.map(std::fs::read_dir).transpose()?.into_iter().flatten() {
+        let path = file?.path();
+        if path != model {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
 }
 
 /// Downloads to a file next to `path` and moves it there when it is complete and correct.
@@ -200,6 +210,19 @@ mod tests {
         fetch(&url, SHA256, &path, |_| {}).unwrap();
         assert!(path.exists());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_the_current_model_stays() {
+        let path = temp("others");
+        delete_others(&path).unwrap();
+        let folder = path.parent().unwrap();
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(&path, CONTENT).unwrap();
+        std::fs::write(folder.join("old.gguf"), CONTENT).unwrap();
+        delete_others(&path).unwrap();
+        assert!(path.exists() && !folder.join("old.gguf").exists());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -18,8 +18,8 @@ use crate::live::{CHUNK, LiveReport, PERIOD, Recognizer, StreamReport};
 use crate::power;
 use crate::speech::spoken_ranges;
 use crate::track::{SAMPLE_RATE, read_wav, split_at_quiet_moments, write_wav};
-use crate::transcript::FINAL_MODEL;
 
+const FINAL_MODEL: &str = "parakeet-tdt_ctc-0.6b-ja-dialogue-q8_0.gguf";
 /// Text that arrives later than this no longer follows the conversation.
 const MAX_LAG_SECONDS: f64 = 3.0;
 /// Processing after the meeting may take this share of the meeting time.

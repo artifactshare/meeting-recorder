@@ -20,7 +20,7 @@
 
 新しいバージョンが出ると、アプリが自動でダウンロードし、会議の一覧に「更新する」ボタンを出します。録音中や文字起こし中には出しません。Mac では、まだ Apple の署名がないので、更新のたびに録音の許可をもう一度聞かれることがあります。
 
-Windows では、初回に文字起こし用のデータを約 720 MB ダウンロードします。録音と文字起こしは次の場所に保存されます。アプリを削除しても残るので、不要になったらフォルダごと消してください。
+Windows では、初回に文字起こし用のデータを約 360 MB ダウンロードします。録音と文字起こしは次の場所に保存されます。アプリを削除しても残るので、不要になったらフォルダごと消してください。
 
 - Windows: `%LOCALAPPDATA%\com.artifactshare.meeting-recorder`
 - Mac: `~/Library/Application Support/com.artifactshare.meeting-recorder`
@@ -80,7 +80,7 @@ Rust の安定版が必要です。Linux では `libasound2-dev` も入れてく
 ```bash
 cargo test
 cargo run --release -- record --out results/audio   # 別の端末で stop results/audio を実行すると止まる
-cargo run --release -- transcribe results/audio --engine cpu=<NeMo-Speech.cpp のフォルダ> --models <モデルのフォルダ>
+cargo run --release -- transcribe results/audio --engine cpu=<haas-gguf のフォルダ> --models <モデルのフォルダ>
 ```
 
 アプリの画面は `app/` にあります。Node.js と pnpm が必要です。録音と文字起こしは、同じフォルダに置いた `meeting-recorder` を起動して行います。

@@ -9,7 +9,15 @@
 
 `samples/*.wav` joins Japanese utterances from [FLEURS](https://huggingface.co/datasets/google/fleurs) (Google, CC BY 4.0) with one second of silence after each.
 
-## Downloaded at setup
+## The app for Windows
+
+| Component | Origin | Licence |
+| --- | --- | --- |
+| haas-gguf | [Third Intelligence](https://github.com/third-intelligence/Haas-ASR), built by `scripts/haas.sh` | Apache-2.0, `licenses/Haas-ASR.txt` |
+| ggml, part of haas-gguf | [ggml-org](https://github.com/ggml-org/ggml) | MIT, `licenses/ggml.txt` |
+| Haas-ja-v1.5, 4 bits, downloaded at the first start | [Third Intelligence](https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF) | Apache-2.0, `licenses/Haas-ASR.txt` |
+
+## Downloaded by the kit that checks a PC
 
 | Component | Origin | Licence |
 | --- | --- | --- |

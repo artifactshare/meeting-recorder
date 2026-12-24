@@ -11,21 +11,15 @@ runs:
   steps:
     - run: cargo build --release --locked
       shell: bash
-    - name: Collect what the app starts
-      run: |
-        mkdir -p "app/src-tauri/binaries/runtimes"
-        cp target/release/meeting-recorder.exe "app/src-tauri/binaries/meeting-recorder-x86_64-pc-windows-msvc.exe"
-        while read -r sha256 device; do
-          name="nemo-speech-0.3.1-windows-x86_64-$device"
-          curl -fsSL --retry 3 -o "$name.zip" "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/$name.zip"
-          echo "$sha256  $name.zip" | sha256sum -c
-          7z x -y "$name.zip" > /dev/null
-          rm -r "$name/share/doc"
-          mv "$name" "app/src-tauri/binaries/runtimes/$device"
-        done <<'RUNTIMES'
-        18b422adc6866fcc0778c6505a5ea0bd5d4e10e4916cde6b8687b63ac25ae3c8 cpu
-        3427c6c73003fbb68faa6ff1c0a71adabf22a1814688da6bde05ed8a144a91ea vulkan
-        RUNTIMES
+    - id: runtimes
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: app/src-tauri/binaries/runtimes
+        key: haas-${{ hashFiles('scripts/haas.sh', 'packaging/utf8.manifest') }}
+    - if: steps.runtimes.outputs.cache-hit != 'true'
+      run: scripts/haas.sh app/src-tauri/binaries/runtimes
+      shell: bash
+    - run: cp target/release/meeting-recorder.exe app/src-tauri/binaries/meeting-recorder-x86_64-pc-windows-msvc.exe
       shell: bash
     - run: pnpm install --frozen-lockfile
       working-directory: app
@@ -50,14 +44,17 @@ runs:
         Start-Process -Wait ./meeting-recorder-setup.exe /S
         $app = "$env:LOCALAPPDATA/Meeting Recorder"
         Get-ChildItem $app, $app/notices
-        $sha256, $url = (Select-String parakeet models.txt).Line -split ' '
-        New-Item -ItemType Directory models, meeting | Out-Null
-        curl.exe -fsSL --retry 3 -o "models/$(Split-Path $url -Leaf)" $url
-        Copy-Item samples/mic.wav meeting/mic.wav
-        Copy-Item samples/remote.wav meeting/system.wav
-        New-Item meeting/recording.lock | Out-Null
-        & "$app/meeting-recorder.exe" recover meeting
-        & "$app/meeting-recorder.exe" transcribe meeting --models models --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu"
+        $url, $sha256 = Select-String '^const (?:URL|SHA256): &str = "(.+)";' app/src-tauri/src/model.rs | ForEach-Object { $_.Matches[0].Groups[1].Value }
+        # User names, and so the paths of the app's data, can be Japanese.
+        New-Item -ItemType Directory モデル, 会議 | Out-Null
+        $model = "モデル/$(Split-Path $url -Leaf)"
+        curl.exe -fsSL --retry 3 -o $model $url
+        if ((Get-FileHash $model).Hash -ne $sha256) { throw 'the model has changed' }
+        Copy-Item samples/mic.wav 会議/mic.wav
+        Copy-Item samples/remote.wav 会議/system.wav
+        New-Item 会議/recording.lock | Out-Null
+        & "$app/meeting-recorder.exe" recover 会議
+        & "$app/meeting-recorder.exe" transcribe 会議 --models モデル --engine "vulkan=$app/runtimes/vulkan" --engine "cpu=$app/runtimes/cpu"
         if ($LASTEXITCODE -ne 0) { exit 1 }
         $running = Start-Process -PassThru "$app/meeting-recorder-app.exe"
         ./scripts/press.ps1 録音を始める

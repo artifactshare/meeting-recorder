@@ -34,7 +34,7 @@ enum Command {
     /// Write the transcript of a complete recording into its folder.
     Transcribe {
         folder: PathBuf,
-        /// `macos`, or a device and its NeMo-Speech.cpp folder: `cpu=DIR`, `vulkan=DIR` or `metal=DIR`.
+        /// `macos`, or a device and the folder of its `haas-gguf`: `cpu=DIR`, `vulkan=DIR` or `metal=DIR`.
         /// Give several, and the first that works is used.
         #[arg(long = "engine", required = true)]
         engines: Vec<Engine>,
@@ -62,6 +62,7 @@ fn main() -> anyhow::Result<()> {
         Command::Recover { folder } => print(&RecordingFolder::new(folder).recover()?),
         Command::Transcribe { folder, engines, models } => {
             job::stop_children_with_this_process()?;
+            job::fail_without_a_dialog();
             print(&transcript::transcribe(&RecordingFolder::new(folder), &engines, &models)?)
         }
         Command::Check(options) => check::run(&options),

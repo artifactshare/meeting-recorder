@@ -21,7 +21,7 @@ export function SetupSteps({ setup, onTried }: { setup: Setup; onTried: () => Pr
               <p>
                 {model.state === 'waiting'
                   ? 'ダウンロードが止まっています。ネットワークと PC の空き容量を確かめてください。自動でやり直します'
-                  : '約 720 MB をダウンロードしています。終わる前でも録音できます'}
+                  : '約 360 MB をダウンロードしています。終わる前でも録音できます'}
               </p>
               <progress aria-label="ダウンロードの進み具合" value={model.share} max={1} />
               <span className="time">{Math.floor(model.share * 100)}%</span>
