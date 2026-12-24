@@ -16,7 +16,7 @@
 | haas-gguf | [Third Intelligence](https://github.com/third-intelligence/Haas-ASR), built by `scripts/haas.sh` | Apache-2.0, `licenses/Haas-ASR.txt` |
 | ggml, part of haas-gguf | [ggml-org](https://github.com/ggml-org/ggml) | MIT, `licenses/ggml.txt` |
 | Haas-ja-v1.5, 4 bits, downloaded at the first start | [Third Intelligence](https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF) | Apache-2.0, `licenses/Haas-ASR.txt` |
-| NeMo-Speech.cpp 0.3.1 | [NVIDIA/NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) | Apache-2.0, see `licenses` next to the program in the `speakers` folder of the app |
+| NeMo-Speech.cpp 0.3.1, on Windows with `packaging/utf8.manifest` built in | [NVIDIA/NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) | Apache-2.0, see `licenses` next to the program in the `speakers` folder of the app |
 | Nemotron-3-Diarization, 8 bits, downloaded at the first start | [NVIDIA](https://huggingface.co/nvidia/Nemotron-3-Diarization) | OpenMDW-1.1, `licenses/OpenMDW-1.1.txt` |
 
 ## Downloaded by the kit that checks a PC

@@ -418,7 +418,7 @@ impl Drop for Scratch {
     }
 }
 
-pub fn last_line(log: &[u8]) -> String {
+fn last_line(log: &[u8]) -> String {
     let log = String::from_utf8_lossy(log);
     log.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("no message").to_owned()
 }

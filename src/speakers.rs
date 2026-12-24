@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::transcript::{Running, last_line};
+use crate::transcript::Running;
 
 /// In seconds.
 const SHORTEST_TURN: f64 = 1.0;
@@ -35,26 +35,17 @@ pub fn find(
     waiting: impl Fn(Duration) -> Result<()>,
 ) -> Result<Vec<Turn>> {
     let (turns, log) = (work.join("turns.rttm"), work.join("speakers.txt"));
-    // On Windows, the program may garble paths with Japanese letters, such as a user name. So it runs
-    // in `work` and gets plain names.
-    bring(audio, &work.join("voices.wav"))?;
-    bring(&models.join(SPEAKER_MODEL), &work.join(SPEAKER_MODEL))?;
     let since = Instant::now();
     let mut program = Running(
-        Command::new(std::path::absolute(runtime)?.join("bin").join("nemo-speech"))
-            .current_dir(work)
-            .args(["diarize", "voices.wav", "--model", SPEAKER_MODEL])
+        Command::new(runtime.join("bin").join("nemo-speech"))
+            .arg("diarize")
+            .arg(audio)
+            .arg("--model")
+            .arg(models.join(SPEAKER_MODEL))
             // The default is made for live audio and takes ten times as long.
-            .args([
-                "--device",
-                device,
-                "--preset",
-                "v3-offline",
-                "--format",
-                "rttm",
-                "--output",
-                "turns.rttm",
-            ])
+            .args(["--device", device, "--preset", "v3-offline", "--format", "rttm", "--force"])
+            .arg("--output")
+            .arg(&turns)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&log)?)
@@ -68,19 +59,12 @@ pub fn find(
         waiting(since.elapsed())?;
         std::thread::sleep(Duration::from_millis(200));
     };
-    ensure!(status.success(), "nemo-speech stopped with {status}: {}", last_line(&std::fs::read(&log)?));
+    ensure!(
+        status.success(),
+        "nemo-speech stopped with {status}: {}",
+        String::from_utf8_lossy(&std::fs::read(&log)?).trim()
+    );
     parse(&std::fs::read_to_string(&turns)?)
-}
-
-/// Makes the file available under another name, without a copy where the disk allows it.
-fn bring(file: &Path, name: &Path) -> Result<()> {
-    if name.exists() {
-        std::fs::remove_file(name)?;
-    }
-    if std::fs::hard_link(file, name).is_err() {
-        std::fs::copy(file, name).with_context(|| format!("cannot read {}", file.display()))?;
-    }
-    Ok(())
 }
 
 /// Reads lines such as `SPEAKER system 1 54.411 0.998 <NA> <NA> speaker_1 <NA> <NA>`.

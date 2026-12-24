@@ -7,6 +7,10 @@ out=$1
 work=$RUNNER_TEMP/speakers
 mkdir -p "$work"
 
+if [[ $RUNNER_OS == Windows ]]; then
+  manifest_tools=("/c/Program Files (x86)/Windows Kits/10/bin/10."*/x64/mt.exe)
+fi
+
 add() { # name of the folder, name of the release, sha256, command to check it
   local folder=$out/$1 name=nemo-speech-0.3.1-$2 sha256=$3 archive=zip
   shift 3
@@ -23,6 +27,12 @@ add() { # name of the folder, name of the release, sha256, command to check it
   rm -rf "$folder"
   mkdir -p "$folder/bin"
   cp "$work/$name/bin/"* "$folder/bin/"
+  if [[ $RUNNER_OS == Windows ]]; then
+    # Without the manifest, the program fails on paths with letters that the language of Windows does
+    # not have, such as a Japanese user name on an English one.
+    MSYS_NO_PATHCONV=1 "${manifest_tools[0]}" -nologo -manifest packaging/utf8.manifest \
+      "-outputresource:$(cygpath -w "$folder/bin/nemo-speech.exe");#1"
+  fi
   cp -r "$work/$name/share/licenses/nemo-speech" "$folder/licenses"
   if [[ $RUNNER_OS == macOS ]]; then
     # Each library is there under up to three names, and the program asks for one.
