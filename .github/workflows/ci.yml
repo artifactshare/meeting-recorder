@@ -6,13 +6,15 @@ on:
 permissions:
   contents: read
 
-# One job for each system builds the installer too, and none runs on main, because macOS machines are scarce.
+# One job for each system builds the installer too, and none runs on main. The Mac is an Intel one,
+# because GitHub runs out of Macs with Apple chips for hours. It builds the app for Apple chips, but
+# cannot start it. scripts/try-app.sh does that on a real Mac before a release.
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, macos-26-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +34,6 @@ jobs:
       - if: runner.os == 'macOS'
         run: |
           xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6 macos/speech.swift -o macos-speech
-          ./macos-speech file samples/mic.wav || echo "::notice::the runner has no speech recognizer"
       - if: runner.os == 'Windows'
         shell: powershell
         run: |

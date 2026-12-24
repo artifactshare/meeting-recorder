@@ -1,0 +1,33 @@
+name: Publish the Mac app
+
+# Publishes what a run of installers.yml built, after scripts/try-app.sh worked with it on a Mac with
+# an Apple chip.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The id of the Installers run
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: publish-macos
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - name: Accept only a build of main
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '"\(.path) \(.head_branch) \(.event)"' | tee run.txt
+          grep -Eq '^\.github/workflows/installers\.yml main (push|workflow_dispatch)$' run.txt
+      - run: gh run download "$RUN" --name macos-candidate --dir candidate
+      - run: |
+          gh release upload preview candidate/meeting-recorder.dmg candidate/meeting-recorder.app.tar.gz --clobber
+          gh release upload preview candidate/update-darwin.json --clobber

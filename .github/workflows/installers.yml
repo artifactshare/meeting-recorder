@@ -1,7 +1,8 @@
 name: Installers
 
 # Publishes unsigned builds to try the app with. The preview release always holds the latest ones,
-# and installed apps update themselves from there.
+# and installed apps update themselves from there. The one for the Mac waits until someone has tried
+# it with scripts/try-app.sh and starts publish-macos.yml.
 on:
   workflow_dispatch:
   push:
@@ -77,7 +78,7 @@ jobs:
           throw "still $version"
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
@@ -86,11 +87,17 @@ jobs:
         with:
           release: ${{ env.RELEASE }}
           signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      - name: Publish
+      - name: Collect the candidate
         run: |
-          mv target/release/bundle/macos/*.app.tar.gz meeting-recorder.app.tar.gz
+          mkdir candidate
+          bundle=target/aarch64-apple-darwin/release/bundle/macos
+          mv meeting-recorder.dmg candidate/
+          mv $bundle/*.app.tar.gz candidate/meeting-recorder.app.tar.gz
           jq -n --arg version "$VERSION" --arg url "$DOWNLOADS/meeting-recorder.app.tar.gz" \
-            --rawfile signature target/release/bundle/macos/*.app.tar.gz.sig \
-            '{ $version, platforms: { "darwin-aarch64": { $url, $signature } } }' > update-darwin.json
-          gh release upload preview meeting-recorder.dmg meeting-recorder.app.tar.gz --clobber
-          gh release upload preview update-darwin.json --clobber
+            --rawfile signature $bundle/*.app.tar.gz.sig \
+            '{ $version, platforms: { "darwin-aarch64": { $url, $signature } } }' > candidate/update-darwin.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-candidate
+          path: candidate/
+          if-no-files-found: error
