@@ -9,6 +9,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/noto-sans-jp": "^5.3.2",
     "@phosphor-icons/react": "^2.1.10",
     "@tauri-apps/api": "^2.13.0",
     "react": "^19.3.1",

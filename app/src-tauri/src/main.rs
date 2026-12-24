@@ -2,6 +2,7 @@
 
 mod artifact_share;
 mod assistant;
+mod calls;
 mod finisher;
 mod model;
 mod skill;
@@ -11,16 +12,21 @@ mod updates;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use meeting_recorder::audio_use;
 use meeting_recorder::folder::{Source, Status};
 use meeting_recorder::transcript::Segment;
 use reqwest::Url;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_opener::open_url;
 
 use crate::artifact_share::{ArtifactShare, SignIn};
 use crate::assistant::{Assistant, Desk, Work};
+use crate::calls::{Calls, Notice};
 use crate::finisher::Finisher;
 use crate::model::{ModelState, Models};
 use crate::skill::Skill;
@@ -37,6 +43,7 @@ struct App {
     updates: Updates,
     share: ArtifactShare,
     desk: Arc<Desk>,
+    calls: Calls,
     /// The sign-in that waits for the browser, and how many there were. A new one ends the last.
     sign_in: Mutex<Option<Arc<SignIn>>>,
     sign_ins: AtomicU64,
@@ -51,6 +58,71 @@ impl App {
         let meetings = self.library.meetings()?;
         Ok(meetings.into_iter().find(|m| matches!(m.status, Status::Recording { .. })).map(|m| m.id))
     }
+
+    /// Answers the recording that already runs, if there is one.
+    fn start(&self) -> anyhow::Result<MeetingId> {
+        let _starting = self.starting.lock().unwrap();
+        match self.active_recording()? {
+            Some(id) => Ok(id),
+            None => tools::record(&self.library, None),
+        }
+    }
+
+    /// Looks for meetings in other apps for as long as the app runs.
+    fn watch_calls(&self, tauri: &AppHandle) {
+        const PERIOD: Duration = Duration::from_secs(2);
+        loop {
+            if let Err(error) = self.look_for_calls(tauri) {
+                eprintln!("cannot look for meetings: {error:#}");
+            }
+            std::thread::sleep(PERIOD);
+        }
+    }
+
+    fn look_for_calls(&self, tauri: &AppHandle) -> anyhow::Result<()> {
+        let recording = self.active_recording()?;
+        let stop = self.calls.observe(Instant::now(), &audio_use::now()?, recording.is_some());
+        if let Some(id) = recording.filter(|_| stop) {
+            self.library.recording(id).request_stop()?;
+        }
+        match (self.calls.notice(), tauri.get_webview_window(NOTICE)) {
+            (Some(_), None) => show_notice(tauri)?,
+            (None, Some(window)) => window.close()?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+const MAIN: &str = "main";
+const NOTICE: &str = "notice";
+
+/// A small window in the corner, over the meeting. Unlike a notification of the system, it needs no
+/// permission and has buttons on every system.
+fn show_notice(tauri: &AppHandle) -> tauri::Result<()> {
+    const WIDTH: f64 = 376.0;
+    const HEIGHT: f64 = 168.0;
+    const MARGIN: f64 = 16.0;
+    let window = WebviewWindowBuilder::new(tauri, NOTICE, WebviewUrl::App("index.html#notice".into()))
+        .title("議事録からのお知らせ")
+        .inner_size(WIDTH, HEIGHT)
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()?;
+    if let Some(monitor) = tauri.primary_monitor()? {
+        let (area, scale) = (monitor.work_area(), monitor.scale_factor());
+        window.set_position(PhysicalPosition::new(
+            area.position.x + area.size.width as i32 - ((WIDTH + MARGIN) * scale) as i32,
+            area.position.y + (MARGIN * scale) as i32,
+        ))?;
+    }
+    window.show()
 }
 
 #[derive(Serialize)]
@@ -151,11 +223,37 @@ fn try_recording(app: State<Arc<App>>) -> Answer<bool> {
 
 #[tauri::command(async)]
 fn start(app: State<Arc<App>>) -> Answer<MeetingId> {
-    let _starting = app.starting.lock().unwrap();
-    match app.active_recording().map_err(text)? {
-        Some(id) => Ok(id),
-        None => tools::record(&app.library, None).map_err(text),
+    app.start().map_err(text)
+}
+
+#[tauri::command(async)]
+fn notice(app: State<Arc<App>>) -> Option<Notice> {
+    app.calls.notice()
+}
+
+/// Does what the notice offers, or not.
+#[tauri::command(async)]
+fn answer_notice(app: State<Arc<App>>, tauri: AppHandle, accept: bool) -> Answer<()> {
+    match app.calls.notice() {
+        Some(Notice::Started { .. }) if accept => {
+            app.start().map_err(text)?;
+            if let Some(window) = tauri.get_webview_window(MAIN) {
+                // The recording runs, so a window that does not come up is no failure.
+                let _ = window.unminimize().and_then(|()| window.set_focus());
+            }
+        }
+        Some(Notice::Ending) if accept => {
+            if let Some(id) = app.active_recording().map_err(text)? {
+                app.library.recording(id).request_stop().map_err(text)?;
+            }
+        }
+        _ => {}
     }
+    app.calls.decline();
+    if let Some(window) = tauri.get_webview_window(NOTICE) {
+        window.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -310,6 +408,8 @@ fn main() {
             try_recording,
             start,
             stop,
+            notice,
+            answer_notice,
             notes,
             save_notes,
             detail,
@@ -340,6 +440,7 @@ fn main() {
                 updates: Updates::default(),
                 share: ArtifactShare::new(artifact_share::SERVER, data.join("artifact-share.json")),
                 desk: Arc::default(),
+                calls: Calls::default(),
                 sign_in: Mutex::default(),
                 sign_ins: AtomicU64::new(0),
                 speech: Speech {
@@ -367,16 +468,23 @@ fn main() {
                 let (updater, tauri) = (app.clone(), tauri.handle().clone());
                 std::thread::spawn(move || updater.updates.run(&tauri));
             }
+            let (watcher, handle) = (app.clone(), tauri.handle().clone());
+            std::thread::spawn(move || watcher.watch_calls(&handle));
             std::thread::spawn(move || app.finisher.run(&app.library, &app.speech, &app.models));
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window must not end a meeting's recording by accident.
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && window.state::<Arc<App>>().active_recording().is_ok_and(|id| id.is_some())
-            {
+            let WindowEvent::CloseRequested { api, .. } = event else { return };
+            let app = window.state::<Arc<App>>();
+            if window.label() == NOTICE {
+                app.calls.decline();
+            } else if app.active_recording().is_ok_and(|id| id.is_some()) {
+                // Closing the window must not end a meeting's recording by accident.
                 api.prevent_close();
                 let _ = window.minimize();
+            } else {
+                // Otherwise an open notice would keep the app running.
+                window.app_handle().exit(0);
             }
         })
         .build(tauri::generate_context!())

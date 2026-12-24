@@ -8,7 +8,7 @@ use meeting_recorder::document::{Clock, Document, Overview, Part};
 use meeting_recorder::folder::RecordingFolder;
 use meeting_recorder::library::{Library, MeetingId};
 use meeting_recorder::transcript::{self, Diarizer, Engine};
-use meeting_recorder::{capture, check, job};
+use meeting_recorder::{audio_use, capture, check, job};
 
 #[derive(Parser)]
 #[command(version, about = "Records a meeting and checks whether this PC can transcribe it locally.")]
@@ -78,6 +78,8 @@ enum Command {
         #[arg(long)]
         library: Option<PathBuf>,
     },
+    /// Print the programs that use the microphone or play sound right now.
+    AudioUse,
     /// Record while transcribing the sample audio, then write a report.
     Check(check::Options),
 }
@@ -115,6 +117,7 @@ fn main() -> anyhow::Result<()> {
             };
             if json { print(&document) } else { write(&document.text(&part)) }
         }
+        Command::AudioUse => print(&audio_use::now()?),
         Command::Check(options) => check::run(&options),
     }
 }

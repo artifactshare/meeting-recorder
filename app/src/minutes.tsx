@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { ArrowLeftIcon, PlayIcon } from '@phosphor-icons/react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   type Assistant,
@@ -16,8 +17,8 @@ import {
   stopMinutes,
   writeMinutes,
 } from './api'
-import { minutesRequest, secondsAt, writingRequest } from './format'
-import { Button, CopyButton, ErrorNote, TopBar } from './parts'
+import { clock, minutesRequest, secondsAt, writingRequest } from './format'
+import { Button, CopyButton, ErrorNote } from './parts'
 
 const NAMES: Record<Assistant, string> = { claude: 'Claude', chatgpt: 'ChatGPT' }
 const POLL_MS = 1000
@@ -76,7 +77,7 @@ type Sharing =
   | { step: 'signing-in'; code: string }
 
 /** Saves texts to Artifact Share. The first time, the user has to agree in the browser. */
-function useSharing(id: number, signedIn: boolean) {
+export function useSharing(id: number, signedIn: boolean) {
   const [state, setState] = useState<Sharing>({ step: 'idle' })
   // Goes up when a try is given up, so that its late answers change nothing.
   const turn = useRef(0)
@@ -125,23 +126,8 @@ function useSharing(id: number, signedIn: boolean) {
   return { state, share, giveUp }
 }
 
-export function MinutesPanel({ id, title, signedIn, minutes, shared, transcript, document, onAsked, onShared }: {
-  id: number
-  title: string
-  signedIn: boolean
-  minutes: ReturnType<typeof useMinutes>
-  /** Whether the minutes were saved to Artifact Share. */
-  shared: boolean
-  /** Not there until the transcript is loaded. */
-  transcript: (() => string) | undefined
-  /** The finished minutes as a document. */
-  document: (() => string) | undefined
-  onAsked: (request: Request) => void
-  onShared: () => void
-}) {
+function useAssistants(): Assistant[] | undefined {
   const [assistants, setAssistants] = useState<Assistant[]>()
-  const [inBrowser, setInBrowser] = useState(false)
-  const sharing = useSharing(id, signedIn)
   useEffect(() => {
     let current = true
     loadAssistants().then(
@@ -152,10 +138,78 @@ export function MinutesPanel({ id, title, signedIn, minutes, shared, transcript,
       current = false
     }
   }, [])
+  return assistants
+}
 
-  const { step } = sharing.state
-  const busy = step === 'opening' || step === 'saving'
+type SharingWork = ReturnType<typeof useSharing>
+
+/** What the user has to do for Artifact Share, or what went wrong with it. */
+export function SharingNotice({ sharing }: { sharing: SharingWork }) {
+  switch (sharing.state.step) {
+    case 'signing-in': {
+      const { code } = sharing.state
+      return (
+        <section className="notice" aria-label="Artifact Share へのログイン">
+          <div>
+            <h2 aria-live="polite">ブラウザで許可してください</h2>
+            <p>
+              Artifact Share の画面に、右のコードが出ていることを確かめて許可します。初めての PC では「新しいクライアントを作成」を選びます
+            </p>
+          </div>
+          <p className="sign-in-code">{`${code.slice(0, 4)}-${code.slice(4)}`}</p>
+          <Button onClick={sharing.giveUp}>やめる</Button>
+        </section>
+      )
+    }
+    case 'sign-in-failed':
+      return <ErrorNote>Artifact Share にログインできませんでした。もう一度お試しください</ErrorNote>
+    case 'save-failed':
+      return <ErrorNote>Artifact Share に保存できませんでした。ネットワークを確かめて、もう一度お試しください</ErrorNote>
+    default:
+      return null
+  }
+}
+
+const isBusy = ({ state }: SharingWork) => ['opening', 'signing-in', 'saving'].includes(state.step)
+
+function sharingLabel({ state }: SharingWork, label: string): string {
+  return state.step === 'saving' ? '保存しています' : state.step === 'opening' ? 'ブラウザを開いています' : label
+}
+
+/** Saves the minutes to Artifact Share and opens them there. */
+export function SaveButton({ id, sharing, document, shared, onShared }: {
+  id: number
+  sharing: SharingWork
+  document: () => string
+  shared: boolean
+  onShared: () => void
+}) {
+  const open = async () => {
+    if (!(await sharing.share('minutes', document()))) return
+    onShared()
+    await openShared(id, 'minutes').catch(console.error)
+  }
+  return (
+    <Button look="primary" onClick={open} disabled={isBusy(sharing)}>
+      <span aria-live="polite">{sharingLabel(sharing, shared ? 'Artifact Share で開く' : 'Artifact Share に保存')}</span>
+    </Button>
+  )
+}
+
+/** Stands where the minutes will be. */
+export function MinutesMaker({ title, minutes, sharing, transcript, onAsked }: {
+  title: string
+  minutes: ReturnType<typeof useMinutes>
+  sharing: SharingWork
+  /** Not there until the transcript is loaded, or if nobody spoke. */
+  transcript: (() => string) | undefined
+  onAsked: (request: Request) => void
+}) {
+  const assistants = useAssistants()
+  const [wantsBrowser, setWantsBrowser] = useState(false)
   const work = minutes.view?.work
+  if (!minutes.view || !assistants) return null
+  if (work?.state === 'writing') return <Writing assistant={work.assistant} onStop={minutes.stop} />
 
   const askInBrowser = async (assistant: Assistant) => {
     if (!transcript) return
@@ -168,151 +222,115 @@ export function MinutesPanel({ id, title, signedIn, minutes, shared, transcript,
     )
     onAsked({ assistant, prompt, opened })
   }
-  const open = async () => {
-    if (!document || !(await sharing.share('minutes', document()))) return
-    onShared()
-    await openShared(id, 'minutes').catch(console.error)
-  }
+  const inBrowser = wantsBrowser || assistants.length === 0
+  const choices: Assistant[] = inBrowser ? ['claude', 'chatgpt'] : assistants
+  const ask = (assistant: Assistant) =>
+    inBrowser ? askInBrowser(assistant) : transcript && minutes.write(assistant, transcript())
+  const label = (assistant: Assistant) => `${NAMES[assistant]} ${inBrowser ? 'に頼む' : 'で作る'}`
 
-  if (sharing.state.step === 'signing-in') {
-    const { code } = sharing.state
-    return (
-      <Panel title="ブラウザで許可してください">
-        <p className="sign-in-code">{`${code.slice(0, 4)}-${code.slice(4)}`}</p>
-        <p className="minutes-hint">
-          Artifact Share の画面に、このコードが出ていることを確かめて許可します。初めての PC では「新しいクライアントを作成」を選びます
-        </p>
-        <Button onClick={sharing.giveUp}>やめる</Button>
-      </Panel>
-    )
-  }
-  if (work?.state === 'writing') {
-    return (
-      <Panel title={`${NAMES[work.assistant]} が議事録を書いています`}>
-        <p className="minutes-hint">長い会議では数分かかります。この画面を離れても続きます</p>
-        <Button onClick={minutes.stop}>やめる</Button>
-      </Panel>
-    )
-  }
-
-  const problem = (
-    <>
-      {work?.state === 'failed' && (
-        <ErrorNote>
-          {NAMES[work.assistant]} で議事録を作れませんでした。{NAMES[work.assistant]} にログインしているか、使える量が残っているかを確かめてください
-        </ErrorNote>
-      )}
-      {step === 'sign-in-failed' && (
-        <ErrorNote>Artifact Share にログインできませんでした。もう一度お試しください</ErrorNote>
-      )}
-      {step === 'save-failed' && (
-        <ErrorNote>Artifact Share に保存できませんでした。ネットワークを確かめて、もう一度お試しください</ErrorNote>
-      )}
-    </>
+  return (
+    <section className="minutes-maker">
+      <h2>議事録を作る</h2>
+      <p className="lead">
+        決まったこと、やること、話したことにまとめます。
+        {inBrowser
+          ? '文字起こしとメモを、自分だけが見られるファイルとして Artifact Share に保存し、ブラウザの AI に頼みます。'
+          : '文字起こしとメモを、この PC でログイン済みの AI に送ります。'}
+        音声は送りません。
+      </p>
+      {work?.state === 'failed' && <WriteError assistant={work.assistant} />}
+      <div className="actions">
+        {choices.map((assistant, i) => (
+          <Button
+            key={assistant}
+            look={i === 0 ? 'primary' : 'plain'}
+            onClick={() => ask(assistant)}
+            disabled={!transcript || isBusy(sharing)}
+          >
+            {i === 0 ? sharingLabel(sharing, label(assistant)) : label(assistant)}
+          </Button>
+        ))}
+        {!inBrowser && (
+          <Button look="ghost" onClick={() => setWantsBrowser(true)}>
+            ブラウザの AI に頼む
+          </Button>
+        )}
+      </div>
+    </section>
   )
-  const saving = (label: string) => (
-    <span aria-live="polite">
-      {step === 'saving' ? '保存しています' : step === 'opening' ? 'ブラウザを開いています' : label}
-    </span>
-  )
+}
 
-  if (document) {
-    return (
-      <Panel title="議事録">
-        <p className="minutes-hint">
-          {shared
-            ? 'Artifact Share に保存してあります。共有する相手は Artifact Share で選びます'
-            : '自分だけが見られるファイルとして保存し、ブラウザで開きます。共有する相手はそこで選びます'}
-        </p>
-        {problem}
-        <Button look="primary" onClick={open} disabled={busy}>
-          {saving(shared ? 'Artifact Share で開く' : 'Artifact Share に保存')}
-        </Button>
+/** Below finished minutes. */
+export function MinutesRedo({ minutes, transcript }: {
+  minutes: ReturnType<typeof useMinutes>
+  transcript: (() => string) | undefined
+}) {
+  const assistants = useAssistants()
+  const work = minutes.view?.work
+  if (work?.state === 'writing') return <Writing assistant={work.assistant} onStop={minutes.stop} />
+  return (
+    <footer className="minutes-redo">
+      {work?.state === 'failed' && <WriteError assistant={work.assistant} />}
+      <p className="facts">
+        Artifact Share には、自分だけが見られるファイルとして保存します。共有する相手は、そこで選びます
+      </p>
+      <div className="actions">
         {assistants?.map((assistant) => (
           <Button
             key={assistant}
             onClick={() => transcript && minutes.write(assistant, transcript())}
-            disabled={!transcript || busy}
+            disabled={!transcript}
           >
             {NAMES[assistant]} で作り直す
           </Button>
         ))}
-      </Panel>
-    )
-  }
-  if (assistants && (inBrowser || assistants.length === 0)) {
-    return (
-      <Panel title="議事録を作る">
-        <p className="minutes-hint">
-          文字起こしとメモを、自分だけが見られるファイルとして Artifact Share に保存し、ブラウザの AI に頼みます。音声は送りません
-        </p>
-        {problem}
-        <Button look="primary" onClick={() => askInBrowser('claude')} disabled={!transcript || busy}>
-          {saving('Claude に頼む')}
-        </Button>
-        <Button onClick={() => askInBrowser('chatgpt')} disabled={!transcript || busy}>
-          ChatGPT に頼む
-        </Button>
-      </Panel>
-    )
-  }
-  return (
-    <Panel title="議事録を作る">
-      <p className="minutes-hint">文字起こしとメモを、この PC でログイン済みの AI に送ります。音声は送りません</p>
-      {problem}
-      {(assistants ?? (['claude'] as const)).map((assistant, i) => (
-        <Button
-          key={assistant}
-          look={i === 0 ? 'primary' : 'plain'}
-          onClick={() => transcript && minutes.write(assistant, transcript())}
-          disabled={!transcript || !assistants}
-        >
-          {assistants ? `${NAMES[assistant]} で作る` : 'AI を探しています'}
-        </Button>
-      ))}
-      {assistants && (
-        <button type="button" className="link" onClick={() => setInBrowser(true)}>
-          ブラウザの AI に頼む
-        </button>
-      )}
-    </Panel>
+      </div>
+    </footer>
   )
 }
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
+function Writing({ assistant, onStop }: { assistant: Assistant; onStop: () => void }) {
   return (
-    <section className="minutes" aria-label="議事録づくり">
-      <h2 aria-live="polite">{title}</h2>
-      {children}
+    <section className="notice" aria-label="議事録づくり">
+      <div>
+        <h2 aria-live="polite">{NAMES[assistant]} が議事録を書いています</h2>
+        <p>長い会議では数分かかります。ほかの画面に移っても続きます</p>
+      </div>
+      <Button onClick={onStop}>やめる</Button>
     </section>
+  )
+}
+
+function WriteError({ assistant }: { assistant: Assistant }) {
+  const name = NAMES[assistant]
+  return (
+    <ErrorNote>
+      {name} で議事録を作れませんでした。{name} にログインしているか、使える量が残っているかを確かめてください
+    </ErrorNote>
   )
 }
 
 export function MinutesDocument({ minutes, onPlay }: { minutes: Minutes; onPlay: (seconds: number) => void }) {
   const time = (at: string | null) => {
     const seconds = at ? secondsAt(at) : undefined
-    if (seconds === undefined) return null
-    return (
-      <button type="button" className="link time" aria-label={`${at} から聞く`} onClick={() => onPlay(seconds)}>
-        {at}
-      </button>
-    )
+    return seconds === undefined ? null : <PlayFrom seconds={seconds} onPlay={onPlay} />
   }
   return (
     <div className="minutes-document">
       <p>{minutes.overview}</p>
       <h2>決まったこと</h2>
-      {minutes.decisions.length === 0 && <p className="minutes-hint">ありません</p>}
+      {minutes.decisions.length === 0 && <p className="facts">ありません</p>}
       <ul>
         {minutes.decisions.map((decision, i) => (
           <li key={i}>
-            {decision.text} {time(decision.at)}
+            <span>{decision.text}</span>
+            {time(decision.at)}
           </li>
         ))}
       </ul>
       <h2>やること</h2>
       {minutes.todos.length === 0 ? (
-        <p className="minutes-hint">ありません</p>
+        <p className="facts">ありません</p>
       ) : (
         <table>
           <thead>
@@ -320,16 +338,18 @@ export function MinutesDocument({ minutes, onPlay }: { minutes: Minutes; onPlay:
               <th scope="col">やること</th>
               <th scope="col">担当</th>
               <th scope="col">期限</th>
+              <th scope="col">
+                <span className="hidden">時刻</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {minutes.todos.map((todo, i) => (
               <tr key={i}>
-                <td>
-                  {todo.what} {time(todo.at)}
-                </td>
+                <td>{todo.what}</td>
                 <td>{todo.who}</td>
                 <td>{todo.due}</td>
+                <td>{time(todo.at)}</td>
               </tr>
             ))}
           </tbody>
@@ -339,9 +359,10 @@ export function MinutesDocument({ minutes, onPlay }: { minutes: Minutes; onPlay:
       {minutes.topics.map((topic, i) => (
         <section key={i}>
           <h3>
-            {topic.title} {time(topic.at)}
+            <span>{topic.title}</span>
+            {time(topic.at)}
           </h3>
-          <ul>
+          <ul className="points">
             {topic.points.map((point, j) => (
               <li key={j}>{point}</li>
             ))}
@@ -352,8 +373,18 @@ export function MinutesDocument({ minutes, onPlay }: { minutes: Minutes; onPlay:
   )
 }
 
+/** A time in the recording, which plays from there. */
+export function PlayFrom({ seconds, onPlay }: { seconds: number; onPlay: (seconds: number) => void }) {
+  return (
+    <button type="button" className="play-from" aria-label={`${clock(seconds)} から聞く`} onClick={() => onPlay(seconds)}>
+      <PlayIcon weight="fill" size={10} />
+      {clock(seconds)}
+    </button>
+  )
+}
+
 /** After the AI was opened. The user still has to send the request there. */
-export function AskedScreen({ request, title, onBack }: { request: Request; title: string; onBack: () => void }) {
+export function AskedScreen({ request, onBack }: { request: Request; onBack: () => void }) {
   const name = NAMES[request.assistant]
   const [opened, setOpened] = useState(request.opened)
   const reopen = () =>
@@ -362,24 +393,27 @@ export function AskedScreen({ request, title, onBack }: { request: Request; titl
       () => setOpened(false),
     )
   return (
-    <>
-      <TopBar onBack={onBack} backLabel="文字起こし" title={title} />
-      <main className="asked-screen">
+    <main className="page">
+      <div className="column asked">
+        <Button look="ghost" onClick={onBack}>
+          <ArrowLeftIcon />
+          会議に戻る
+        </Button>
         <h1>{opened ? `${name} を開きました。依頼を送信してください` : `依頼を ${name} に貼り付けてください`}</h1>
         {opened ? (
-          <p>入力欄に次の依頼が入っています。空のときは、コピーして貼り付けてください。</p>
+          <p className="lead">入力欄に次の依頼が入っています。空のときは、コピーして貼り付けてください。</p>
         ) : (
           <ErrorNote>ブラウザを開けませんでした。次の依頼をコピーして、{name} に貼り付けてください</ErrorNote>
         )}
         <pre>{request.prompt}</pre>
-        <div className="asked-actions">
+        <div className="actions">
           <CopyButton look="primary" label="依頼をコピー" text={() => request.prompt} />
           <Button onClick={reopen}>{name} をもう一度開く</Button>
         </div>
-        <p className="asked-hint">
+        <p className="facts">
           {name} が文字起こしを読めないときは、{name} の設定で Artifact Share をコネクタに追加してください。
         </p>
-      </main>
-    </>
+      </div>
+    </main>
   )
 }

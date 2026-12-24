@@ -1,22 +1,37 @@
-import { PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
+import { LockSimpleIcon, PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
 import { type Detail, type Meeting, type SharedText, deleteMeeting, loadDetail, openShared } from './api'
 import { clock, duration, markdown, minutesMarkdown, namer, plainText, startedAt, titleOf, voicesIn } from './format'
-import { AskedScreen, MinutesDocument, MinutesPanel, type Request, useMinutes } from './minutes'
-import { Button, CopyButton, ErrorNote, MemoField, TitleField, TopBar, useNotes } from './parts'
+import {
+  AskedScreen,
+  MinutesDocument,
+  MinutesMaker,
+  MinutesRedo,
+  PlayFrom,
+  type Request,
+  SaveButton,
+  SharingNotice,
+  useMinutes,
+  useSharing,
+} from './minutes'
+import { Button, CopyButton, ErrorNote, MemoField, TitleField, useNotes } from './parts'
 
-export function ReviewScreen({ meeting, signedIn, onBack }: {
+const TABS = { minutes: '議事録', transcript: '文字起こし', memo: 'メモ' }
+type Tab = keyof typeof TABS
+
+export function ReviewScreen({ meeting, signedIn, onDeleted }: {
   meeting: Meeting
   signedIn: boolean
-  onBack: () => void
+  onDeleted: () => void
 }) {
   const { notes, change, error } = useNotes(meeting.id)
   const [detail, setDetail] = useState<Detail>()
   const [failed, setFailed] = useState(false)
   const [request, setRequest] = useState<Request>()
-  const [tab, setTab] = useState<'minutes' | 'transcript'>('minutes')
+  const [tab, setTab] = useState<Tab>('minutes')
   const minutes = useMinutes(meeting.id)
+  const sharing = useSharing(meeting.id, signedIn)
   const player = usePlayer(detail?.audio)
 
   useEffect(() => {
@@ -32,6 +47,7 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
 
   const title = titleOf({ id: meeting.id, title: notes?.title ?? meeting.title })
   const segments = detail?.segments ?? []
+  const voices = voicesIn(segments)
   const nameOf = namer(segments, notes?.speakers ?? [])
   const playing = segments.findLast((s) => s.start <= player.time)
 
@@ -42,94 +58,96 @@ export function ReviewScreen({ meeting, signedIn, onBack }: {
   }
   const written = minutes.view?.minutes ?? undefined
   const document = written && (() => minutesMarkdown(meeting, title, written))
-  const shown = written ? tab : 'transcript'
-  if (request) return <AskedScreen request={request} title={title} onBack={() => setRequest(undefined)} />
+  const transcript = notes && segments.length > 0 ? () => markdown(meeting, title, segments, notes) : undefined
+  if (request) return <AskedScreen request={request} onBack={() => setRequest(undefined)} />
 
   return (
-    <>
-      <TopBar onBack={onBack}>
+    <div className="screen">
+      <header className="meeting-bar">
+        <Whereabouts id={meeting.id} detail={detail} />
+        {tab === 'transcript' && (
+          <CopyButton
+            look="ghost"
+            size="icon"
+            label="文字起こしをコピー"
+            text={() => plainText(title, segments, notes)}
+            disabled={segments.length === 0}
+          />
+        )}
+        {tab === 'minutes' && document && <CopyButton look="ghost" size="icon" label="議事録をコピー" text={document} />}
         <DeleteButton
           title={title}
           shared={detail ? detail.transcript_shared || detail.minutes_shared : false}
           onDelete={() => deleteMeeting(meeting.id)}
-          onDeleted={onBack}
+          onDeleted={onDeleted}
         />
-        <CopyButton
-          key={shown}
-          label={shown === 'minutes' ? '議事録をコピー' : '文字起こしをコピー'}
-          text={() => (shown === 'minutes' && document ? document() : plainText(title, segments, notes))}
-          disabled={!detail}
-        />
-      </TopBar>
-      <main className="review-screen">
-        <div className="transcript">
-          <TitleField notes={notes} fallback={titleOf({ ...meeting, title: '' })} onChange={(t) => change({ title: t })} />
-          <p className="review-facts">
-            {startedAt(meeting.id)}、{duration(meeting.seconds ?? 0)}。
-            <Whereabouts id={meeting.id} detail={detail} written={written !== undefined} />
-          </p>
-          {failed && <ErrorNote>文字起こしを読み込めませんでした。アプリを開き直してください</ErrorNote>}
-          {minutes.failed && <ErrorNote>議事録を読み込めませんでした。アプリを開き直してください</ErrorNote>}
-          {written && (
-            <div className="tabs" role="group" aria-label="表示する内容">
-              <button type="button" aria-pressed={shown === 'minutes'} onClick={() => setTab('minutes')}>
-                議事録
-              </button>
-              <button type="button" aria-pressed={shown === 'transcript'} onClick={() => setTab('transcript')}>
-                文字起こし
-              </button>
-            </div>
-          )}
-          {written && shown === 'minutes' && <MinutesDocument minutes={written} onPlay={player.playFrom} />}
-          {shown === 'transcript' && detail && segments.length === 0 && <p className="empty">話し声は見つかりませんでした</p>}
-          {shown === 'transcript' && notes && (
-            <VoiceNames
-              voices={voicesIn(segments)}
-              names={notes.speakers}
-              onChange={(speakers) => change({ speakers })}
-            />
-          )}
-          {shown === 'transcript' && (
-            <ol>
-              {segments.map((segment) => (
-                <li
-                  key={`${segment.source}${segment.start}`}
-                  aria-current={player.started && segment === playing ? 'true' : undefined}
-                >
-                  <button
-                    type="button"
-                    className="time"
-                    aria-label={`${clock(segment.start)} から聞く`}
-                    onClick={() => player.playFrom(segment.start)}
-                  >
-                    {clock(segment.start)}
-                  </button>
-                  <span className={`speaker ${segment.source}`}>{nameOf(segment)}</span>
-                  <p>{segment.text}</p>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-        <aside>
-          <MemoField notes={notes} onChange={(memo) => change({ memo })} error={error} />
-          <Player player={player} length={meeting.seconds ?? 0} />
-          <MinutesPanel
+        {document && (
+          <SaveButton
             id={meeting.id}
-            title={title}
-            signedIn={signedIn}
-            minutes={minutes}
-            shared={detail?.minutes_shared ?? false}
-            transcript={
-              notes && segments.length > 0 ? () => markdown(meeting, title, segments, notes) : undefined
-            }
+            sharing={sharing}
             document={document}
-            onAsked={asked}
+            shared={detail?.minutes_shared ?? false}
             onShared={() => setDetail((loaded) => loaded && { ...loaded, minutes_shared: true })}
           />
-        </aside>
+        )}
+      </header>
+      {/* Does not scroll, because the button above asks for it. */}
+      <div className="meeting-notes">
+        <SharingNotice sharing={sharing} />
+      </div>
+      <main className="page meeting">
+        <div className="column">
+          <TitleField notes={notes} meeting={meeting} onChange={(t) => change({ title: t })} />
+          <p className="facts">
+            {startedAt(meeting.id)}
+            {meeting.seconds !== null && `、${duration(meeting.seconds)}`}
+          </p>
+          <div className="tabs" role="group" aria-label="表示する内容">
+            {(Object.keys(TABS) as Tab[]).map((name) => (
+              <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
+                {TABS[name]}
+              </button>
+            ))}
+          </div>
+          {failed && <ErrorNote>文字起こしを読み込めませんでした。アプリを開き直してください</ErrorNote>}
+          {minutes.failed && <ErrorNote>議事録を読み込めませんでした。アプリを開き直してください</ErrorNote>}
+
+          {tab === 'minutes' && written && (
+            <>
+              <MinutesDocument minutes={written} onPlay={player.playFrom} />
+              <MinutesRedo minutes={minutes} transcript={transcript} />
+            </>
+          )}
+          {tab === 'minutes' && !written && segments.length > 0 && (
+            <MinutesMaker title={title} minutes={minutes} sharing={sharing} transcript={transcript} onAsked={asked} />
+          )}
+          {tab !== 'memo' && !written && detail && segments.length === 0 && (
+            <p className="lead">話し声は見つかりませんでした。</p>
+          )}
+          {tab === 'transcript' && (
+            <>
+              {notes && (
+                <VoiceNames voices={voices} names={notes.speakers} onChange={(speakers) => change({ speakers })} />
+              )}
+              <ol className="transcript">
+                {segments.map((segment) => (
+                  <li
+                    key={`${segment.source}${segment.start}`}
+                    aria-current={player.started && segment === playing ? 'true' : undefined}
+                  >
+                    <span className="speaker">{nameOf(segment)}</span>
+                    <p>{segment.text}</p>
+                    <PlayFrom seconds={segment.start} onPlay={player.playFrom} />
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+          {tab === 'memo' && <MemoField notes={notes} onChange={(memo) => change({ memo })} error={error} />}
+        </div>
       </main>
-    </>
+      <Player player={player} length={meeting.seconds ?? 0} />
+    </div>
   )
 }
 
@@ -156,23 +174,26 @@ function VoiceNames({ voices, names, onChange }: {
   )
 }
 
-/** Tells where the texts and the audio are. */
-function Whereabouts({ id, detail, written }: { id: number; detail: Detail | undefined; written: boolean }) {
-  const link = (text: SharedText, name: string) => (
-    <button type="button" className="link" onClick={() => openShared(id, text).catch(console.error)}>
-      {name}
-    </button>
+/** Tells who can see the texts, and where they are besides this PC. */
+function Whereabouts({ id, detail }: { id: number; detail: Detail | undefined }) {
+  const shared = (['transcript', 'minutes'] as SharedText[]).filter((text) => detail?.[`${text}_shared`])
+  return (
+    <p className="whereabouts">
+      {detail && <LockSimpleIcon size={14} />}
+      <span>
+        {detail && shared.length === 0 && 'この PC だけにあります'}
+        {shared.map((text, i) => (
+          <span key={text}>
+            {i > 0 && 'と'}
+            <button type="button" className="link" onClick={() => openShared(id, text).catch(console.error)}>
+              {TABS[text]}
+            </button>
+          </span>
+        ))}
+        {shared.length > 0 && 'は Artifact Share にもあります'}
+      </span>
+    </p>
   )
-  if (detail?.transcript_shared || detail?.minutes_shared) {
-    return (
-      <>
-        音声はこの PC だけに、{detail.transcript_shared && link('transcript', '文字起こし')}
-        {detail.transcript_shared && detail.minutes_shared && 'と'}
-        {detail.minutes_shared && link('minutes', '議事録')}は Artifact Share にもあります
-      </>
-    )
-  }
-  return written ? '音声は、この PC だけにあります' : '音声と文字は、この PC だけにあります'
 }
 
 /** Plays the microphone and the system audio together. */
@@ -234,19 +255,21 @@ function usePlayer(files: Detail['audio'] | undefined) {
 
 function Player({ player, length }: { player: ReturnType<typeof usePlayer>; length: number }) {
   return (
-    <div className="player">
-      <h2>音声</h2>
+    <footer className="bar player" aria-label="音声">
       {player.failed ? (
         <ErrorNote>音声を再生できませんでした</ErrorNote>
       ) : (
-        <div className="player-controls">
+        <>
           <Button
+            look="ghost"
+            size="icon"
             aria-label={player.playing ? '一時停止' : '音声を聞く'}
             onClick={player.playing ? player.pause : player.play}
             disabled={!player.ready}
           >
             {player.playing ? <PauseIcon weight="fill" /> : <PlayIcon weight="fill" />}
           </Button>
+          <span className="time">{clock(player.time)}</span>
           <input
             type="range"
             aria-label="再生する位置"
@@ -255,15 +278,18 @@ function Player({ player, length }: { player: ReturnType<typeof usePlayer>; leng
             max={length}
             step={1}
             value={player.time}
+            style={{ '--share': length > 0 ? player.time / length : 0 } as CSSProperties}
             disabled={!player.ready}
             onChange={(e) => player.seek(e.target.valueAsNumber)}
           />
-          <span className="time">
-            {clock(player.time)} / {clock(length)}
+          <span className="time">{clock(length)}</span>
+          <span className="whereabouts">
+            <LockSimpleIcon size={14} />
+            音声はこの PC だけ
           </span>
-        </div>
+        </>
       )}
-    </div>
+    </footer>
   )
 }
 
@@ -286,9 +312,8 @@ function DeleteButton({ title, shared, onDelete, onDeleted }: {
   }
   return (
     <>
-      <Button onClick={() => dialog.current?.showModal()}>
+      <Button look="ghost" size="icon" aria-label="削除" title="削除" onClick={() => dialog.current?.showModal()}>
         <TrashIcon />
-        削除
       </Button>
       <dialog ref={dialog} aria-labelledby="delete-title" onClose={() => setFailed(false)}>
         <h2 id="delete-title">「{title}」を削除しますか？</h2>
