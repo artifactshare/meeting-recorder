@@ -3,13 +3,15 @@
 
 use std::collections::VecDeque;
 
+use anyhow::Result;
 use sonora::config::{EchoCanceller, EchoCanceller3Config};
 use sonora::{AudioProcessing, Config, StreamConfig};
 
 use crate::track::SAMPLE_RATE;
 
 /// The canceller works on 10 ms at a time.
-const FRAME: usize = SAMPLE_RATE as usize / 100;
+const FRAME: usize = SAMPLE_RATE as usize / FRAMES_PER_SECOND;
+const FRAMES_PER_SECOND: usize = 100;
 /// The canceller expects an echo to come after its sound, but the clocks of the two recordings may
 /// disagree by some milliseconds. The microphone is fed this much later (100 ms).
 const LEAD_FRAMES: usize = 10;
@@ -37,14 +39,20 @@ struct Pair {
 /// takes words away when both sides talk at once. So it only decides when the user speaks, and the
 /// sound comes from the gentle one, which leaves the user's voice as it is and some echo below it.
 /// In between, the strong one leaves the background noise, by which speech is told from silence.
-pub fn remove(mic: &mut [f32], system: &[f32]) {
+///
+/// `progress` hears the finished share, 0 to 1, once for each second of sound.
+pub fn remove(mic: &mut [f32], system: &[f32], mut progress: impl FnMut(f64) -> Result<()>) -> Result<()> {
     let (mut strong, mut gentle) = (canceller(strong_config()), canceller(gentle_config()));
     let silence = [0.0; FRAME];
     let mut waiting: VecDeque<Pair> = VecDeque::new();
     let mut levels: VecDeque<f32> = VecDeque::new();
     let frames = mic.len() / FRAME;
     // The gentle output is written back `NEIGHBOURS` frames after it was read.
-    for i in 0..frames + LEAD_FRAMES + NEIGHBOURS {
+    let steps = frames + LEAD_FRAMES + NEIGHBOURS;
+    for i in 0..steps {
+        if i % FRAMES_PER_SECOND == 0 {
+            progress(i as f64 / steps as f64)?;
+        }
         let far = system.as_chunks().0.get(i).unwrap_or(&silence);
         let near = i.checked_sub(LEAD_FRAMES).and_then(|i| mic.as_chunks().0.get(i)).unwrap_or(&silence);
         let (strong, gentle) = (cancel(&mut strong, far, near), cancel(&mut gentle, far, near));
@@ -68,6 +76,7 @@ pub fn remove(mic: &mut [f32], system: &[f32]) {
             waiting.pop_front();
         }
     }
+    Ok(())
 }
 
 fn canceller(tuning: EchoCanceller3Config) -> AudioProcessing {
@@ -136,7 +145,7 @@ mod tests {
                 mic[i + delay] += 0.3 * sample;
             }
             let before = power(&mic[5 * SECOND..]);
-            remove(&mut mic, &system);
+            remove(&mut mic, &system, |_| Ok(())).unwrap();
             assert!(power(&mic[5 * SECOND..]) < before / 1000.0, "{delay}");
         }
     }
@@ -148,7 +157,7 @@ mod tests {
             for volume in [1.0, 0.02] {
                 let mut mic: Vec<f32> = before.iter().map(|s| s * volume).collect();
                 let original = power(&mic);
-                remove(&mut mic, &system);
+                remove(&mut mic, &system, |_| Ok(())).unwrap();
                 let kept = power(&mic) / original;
                 assert!((0.7..1.1).contains(&kept), "{kept} at {volume}");
             }

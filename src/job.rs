@@ -34,6 +34,20 @@ pub fn stop_children_with_this_process() -> std::io::Result<()> {
     Ok(())
 }
 
+/// From now on, a program started by this one that lacks a library, such as Vulkan, just ends.
+/// Otherwise Windows shows the user a message and waits for an answer.
+#[cfg(windows)]
+pub fn fail_without_a_dialog() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+    };
+    // SAFETY: it only changes the settings of this process, which the programs inherit.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+}
+
+#[cfg(not(windows))]
+pub fn fail_without_a_dialog() {}
+
 #[cfg(test)]
 mod tests {
     #[test]

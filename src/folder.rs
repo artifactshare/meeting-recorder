@@ -11,7 +11,7 @@
 //! | `transcribing/` | its unfinished work |
 //! | `transcript.json` | the transcript is complete |
 
-use std::fs::{File, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -184,8 +184,15 @@ impl RecordingFolder {
         self.path.join("transcribing")
     }
 
-    /// Holds the finished share, 0 to 1.
-    pub fn progress_path(&self) -> PathBuf {
+    /// Notes the finished share of the transcript, 0 to 1.
+    pub fn save_progress(&self, share: f64) -> Result<()> {
+        // Every share is as long as the last and overwrites it, so a reader never finds the file empty.
+        let mut file =
+            OpenOptions::new().write(true).create(true).truncate(false).open(self.progress_path())?;
+        Ok(file.write_all(format!("{:.4}", share.clamp(0.0, 1.0)).as_bytes())?)
+    }
+
+    fn progress_path(&self) -> PathBuf {
         self.scratch_path().join("progress")
     }
 
@@ -332,7 +339,8 @@ mod tests {
         folder.recover().unwrap();
         let lock = folder.lock_transcript().unwrap();
         std::fs::create_dir(folder.scratch_path()).unwrap();
-        std::fs::write(folder.progress_path(), "0.25").unwrap();
+        folder.save_progress(0.125).unwrap();
+        folder.save_progress(0.25).unwrap();
         assert!(matches!(folder.status().unwrap(), Status::Transcribing { progress: 0.25 }));
         assert!(folder.lock_transcript().is_err());
         drop(lock);
