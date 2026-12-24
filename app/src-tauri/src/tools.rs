@@ -67,12 +67,16 @@ pub fn record(library: &Library, limit: Option<Duration>) -> Result<MeetingId> {
 pub fn transcribe(folder: &Path, speech: &Speech) -> Result<Child> {
     let mut command = tool()?;
     command.arg("transcribe").arg(folder).arg("--models").arg(&speech.models);
-    if cfg!(target_os = "macos") {
-        command.arg("--engine").arg("macos");
+    let engines = if cfg!(target_os = "macos") {
+        let app = std::env::current_exe()?;
+        let programs = app.parent().context("the app has no folder")?;
+        vec![format!("metal={}", programs.display()), "macos".into()]
     } else {
-        for device in if cfg!(windows) { &["vulkan", "cpu"][..] } else { &["cpu"] } {
-            command.arg("--engine").arg(format!("{device}={}", speech.runtimes.join(device).display()));
-        }
+        let devices = if cfg!(windows) { &["vulkan", "cpu"][..] } else { &["cpu"] };
+        devices.iter().map(|device| format!("{device}={}", speech.runtimes.join(device).display())).collect()
+    };
+    for engine in engines {
+        command.arg("--engine").arg(engine);
     }
     command.stderr(Stdio::piped()).spawn().context("cannot start the transcriber")
 }

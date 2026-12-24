@@ -13,6 +13,19 @@ runs:
       shell: bash
       env:
         MACOSX_DEPLOYMENT_TARGET: "26.0"
+    - id: runtime
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: app/src-tauri/binaries/haas-gguf-aarch64-apple-darwin
+        key: haas-macos-${{ hashFiles('scripts/haas.sh') }}
+    - if: steps.runtime.outputs.cache-hit != 'true'
+      run: |
+        scripts/haas.sh haas
+        mkdir -p app/src-tauri/binaries
+        mv haas/metal/haas-gguf app/src-tauri/binaries/haas-gguf-aarch64-apple-darwin
+      shell: bash
+      env:
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
     - name: Collect what the app starts
       run: |
         mkdir -p "app/src-tauri/binaries"
@@ -48,5 +61,15 @@ runs:
         "$app/Contents/MacOS/meeting-recorder" --version
         test -x "$app/Contents/MacOS/macos-speech"
         ls -l "$app/Contents/Resources/notices"
+        read -r url sha256 < <(sed -nE 's/^const (URL|SHA256): &str = "(.+)";/\2/p' app/src-tauri/src/model.rs | xargs)
+        mkdir model meeting
+        curl -fsSL --retry 3 -o "model/$(basename "$url")" "$url"
+        echo "$sha256  model/$(basename "$url")" | shasum -a 256 -c
+        cp samples/mic.wav meeting/mic.wav
+        cp samples/remote.wav meeting/system.wav
+        touch meeting/recording.lock
+        "$app/Contents/MacOS/meeting-recorder" recover meeting
+        # The virtual machine may have no usable GPU.
+        "$app/Contents/MacOS/meeting-recorder" transcribe meeting --models model --engine "metal=$app/Contents/MacOS" --engine "cpu=$app/Contents/MacOS"
         hdiutil detach /tmp/dmg
       shell: bash

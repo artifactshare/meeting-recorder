@@ -39,9 +39,7 @@ pub struct Model {
 impl Model {
     pub fn new(folder: &Path) -> Self {
         let path = folder.join(FINAL_MODEL);
-        // macOS brings its own speech recognition.
-        let ready = cfg!(target_os = "macos") || path.exists();
-        let state = if ready { ModelState::Ready } else { ModelState::Downloading { share: 0.0 } };
+        let state = if path.exists() { ModelState::Ready } else { ModelState::Downloading { share: 0.0 } };
         Self { path, state: Mutex::new(state) }
     }
 
