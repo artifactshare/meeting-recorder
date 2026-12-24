@@ -35,9 +35,6 @@ pub struct Segment {
     pub text: String,
 }
 
-/// Removing the echo counts as this much of the work. An hour of sound takes about half a minute.
-const ECHO_SHARE: f64 = 0.05;
-
 /// `macos`, or the device and folder of a Haas runtime, such as `vulkan=C:\haas`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Engine {
@@ -78,10 +75,23 @@ impl Engine {
         folder.save_progress(0.0)?;
         let system = read_wav(&folder.audio(Source::System))?;
         let mut mic = read_wav(&folder.audio(Source::Mic))?;
-        echo::remove(&mut mic, &system, |share| folder.save_progress(share * ECHO_SHARE))?;
+        let progress = Progress { folder, echo_share: self.echo_share() };
+        echo::remove(&mut mic, &system, |share| progress.echo_removed(share))?;
         match self {
-            Self::Macos => with_macos(folder, &work, mic, system),
-            Self::Haas { device, runtime } => with_haas(folder, &work, runtime, device, models, mic, system),
+            Self::Macos => with_macos(&progress, &work, mic, system),
+            Self::Haas { device, runtime } => {
+                with_haas(&progress, &work, runtime, device, models, mic, system)
+            }
+        }
+    }
+
+    /// How much of the work it is to remove the echo, measured on an M5 Pro. The CPU does that on
+    /// every machine, and the faster the recognizer, the more it counts.
+    fn echo_share(&self) -> f64 {
+        match self {
+            Self::Haas { device, .. } if device == "metal" => 0.5,
+            Self::Haas { .. } => 0.05,
+            Self::Macos => 0.3,
         }
     }
 }
@@ -110,7 +120,7 @@ pub fn transcribe(folder: &RecordingFolder, engines: &[Engine], models: &Path) -
 
 /// Cuts both sides into utterances and lets the runtime read them.
 fn with_haas(
-    folder: &RecordingFolder,
+    progress: &Progress,
     Scratch(work): &Scratch,
     runtime: &Path,
     device: &str,
@@ -138,7 +148,7 @@ fn with_haas(
             text: text.trim().into(),
         });
         done += range.len();
-        save_recognized(folder, done as f64 / total as f64)
+        progress.recognized(done as f64 / total as f64)
     };
 
     let log = work.join("log.txt");
@@ -171,9 +181,20 @@ fn with_haas(
     Ok(segments)
 }
 
-/// Notes how much of the sound the recognizer has read, 0 to 1.
-fn save_recognized(folder: &RecordingFolder, share: f64) -> Result<()> {
-    folder.save_progress(ECHO_SHARE + share * (1.0 - ECHO_SHARE))
+/// Joins the progress of the two steps. Each hears its own finished share, 0 to 1.
+struct Progress<'a> {
+    folder: &'a RecordingFolder,
+    echo_share: f64,
+}
+
+impl Progress<'_> {
+    fn echo_removed(&self, share: f64) -> Result<()> {
+        self.folder.save_progress(share * self.echo_share)
+    }
+
+    fn recognized(&self, share: f64) -> Result<()> {
+        self.folder.save_progress(self.echo_share + share * (1.0 - self.echo_share))
+    }
 }
 
 fn seconds(samples: usize) -> f64 {
@@ -186,7 +207,7 @@ fn piece(index: usize) -> String {
 
 /// The recognizer of macOS finds the utterances by itself, so it gets the whole tracks.
 fn with_macos(
-    folder: &RecordingFolder,
+    progress: &Progress,
     Scratch(work): &Scratch,
     mic: Vec<f32>,
     system: Vec<f32>,
@@ -197,12 +218,12 @@ fn with_macos(
     let total = seconds(mic.len() + system.len());
     let mut done = 0.0;
     for (source, audio, samples) in
-        [(Source::Mic, clean_mic, mic), (Source::System, folder.audio(Source::System), system)]
+        [(Source::Mic, clean_mic, mic), (Source::System, progress.folder.audio(Source::System), system)]
     {
         let phrases =
-            macos_speech::transcribe(&audio, |position| save_recognized(folder, (done + position) / total))?;
+            macos_speech::transcribe(&audio, |position| progress.recognized((done + position) / total))?;
         done += seconds(samples.len());
-        save_recognized(folder, done / total)?;
+        progress.recognized(done / total)?;
         for phrase in phrases {
             // It makes up a word now and then for complete silence.
             if speech::is_silent(within(&samples, phrase.start, phrase.end)) {

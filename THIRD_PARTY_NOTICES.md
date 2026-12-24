@@ -9,7 +9,7 @@
 
 `samples/*.wav` joins Japanese utterances from [FLEURS](https://huggingface.co/datasets/google/fleurs) (Google, CC BY 4.0) with one second of silence after each.
 
-## The app for Windows
+## The app
 
 | Component | Origin | Licence |
 | --- | --- | --- |
