@@ -16,6 +16,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-26-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Linux'
@@ -27,8 +28,11 @@ jobs:
         working-directory: app
       - run: pnpm build
         working-directory: app
+      # A Mac from GitHub can freeze. Without limits, that takes six hours to show.
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        timeout-minutes: 15
       - run: cargo test --locked --workspace
+        timeout-minutes: 15
       - if: runner.os == 'Linux'
         run: shellcheck scripts/*.sh
       - if: runner.os == 'macOS'
