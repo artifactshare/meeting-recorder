@@ -4,6 +4,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 
 use meeting_recorder::folder::RecordingFolder;
+use meeting_recorder::library::{self, Library, MeetingId};
 use meeting_recorder::transcript::{self, Diarizer, Engine};
 use meeting_recorder::{capture, check, job};
 
@@ -45,6 +46,21 @@ enum Command {
         #[arg(long)]
         speakers: Vec<Diarizer>,
     },
+    /// List the meetings of the app, newest first. Read one with `read`.
+    Meetings {
+        /// The folder of the meetings, if it is not the one of the installed app.
+        #[arg(long)]
+        library: Option<PathBuf>,
+    },
+    /// Print a meeting of the app: the transcript with the names of the speakers, the memo and the
+    /// minutes. The times in it count from the start of the recording.
+    Read {
+        /// The `id` that `meetings` prints.
+        id: MeetingId,
+        /// The folder of the meetings, if it is not the one of the installed app.
+        #[arg(long)]
+        library: Option<PathBuf>,
+    },
     /// Record while transcribing the sample audio, then write a report.
     Check(check::Options),
 }
@@ -69,8 +85,27 @@ fn main() -> anyhow::Result<()> {
             job::fail_without_a_dialog();
             print(&transcript::transcribe(&RecordingFolder::new(folder), &engines, &models, &speakers)?)
         }
+        Command::Meetings { library } => {
+            let entry = |meeting: library::Meeting| {
+                let started = library::started(meeting.id)?;
+                Ok(serde_json::json!({
+                    "id": meeting.id,
+                    "started": started,
+                    "seconds": meeting.seconds,
+                    "title": meeting.title,
+                    "status": meeting.status,
+                }))
+            };
+            let meetings = open(library)?.meetings()?;
+            print(&meetings.into_iter().map(entry).collect::<anyhow::Result<Vec<_>>>()?)
+        }
+        Command::Read { id, library } => print(&open(library)?.document(id)?),
         Command::Check(options) => check::run(&options),
     }
+}
+
+fn open(library: Option<PathBuf>) -> anyhow::Result<Library> {
+    library.map_or_else(Library::of_the_app, |folder| Ok(Library::new(folder)))
 }
 
 fn print(value: &impl serde::Serialize) -> anyhow::Result<()> {
