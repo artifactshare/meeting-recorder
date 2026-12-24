@@ -32,6 +32,8 @@ esac
 mkdir -p "$out"
 cp -r LICENSE THIRD_PARTY_NOTICES.md licenses app/dist/licenses.md "$out/"
 mv "$out/licenses.md" "$out/npm-packages.md"
+# CI keeps this file for as long as the crates stay the same.
+if [[ -s $out/rust-crates.md ]]; then exit; fi
 # --locked also keeps it offline, and the build fetched only the crates of this system.
 cargo fetch --locked
 "./$tool/bin/cargo-about" generate --fail --workspace --locked about.hbs -o "$out/rust-crates.md"

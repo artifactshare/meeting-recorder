@@ -60,7 +60,7 @@ cargo test --locked --workspace
 (cd app && pnpm build)
 ```
 
-PR では GitHub Actions が、Windows、Mac、Linux で同じ確認をし、Windows と Mac のインストーラーも作ります。Windows ではインストールして、サンプルの文字起こしまで試します。Mac のテストは Intel 機で動くので、Apple シリコン用のアプリは作れても起動はできません。
+PR では GitHub Actions が、Windows、Mac、Linux で同じ確認をし、Windows と Mac のインストーラーも作ります。Windows ではインストールして、サンプルの文字起こしまで試します。Mac のテストは Intel 機で動くので、Apple シリコン用のアプリは作れても起動はできません。Mac 向けのコードの clippy は Linux で動かします。依存ライブラリのビルド結果は main で保存し、PR ではそれを読むだけです。
 
 ## リリース
 
