@@ -127,6 +127,15 @@ pub fn talk(utterance: &[f32]) -> Range<usize> {
     first * STEP..(last + 2 * MIN_LOUD_STEPS) * STEP
 }
 
+/// Whether `part` of an utterance holds enough speech to stand alone. The model makes up words for a
+/// piece of mere noise.
+pub fn holds_speech(utterance: &[f32], part: Range<usize>) -> bool {
+    /// Half a second, a short answer.
+    const ENOUGH: usize = SAMPLE_RATE as usize / 2 / STEP;
+    let threshold = speech_level(&levels(utterance));
+    levels(&utterance[part]).iter().filter(|level| **level > threshold).count() >= ENOUGH
+}
+
 /// Steps louder than this are speech, judged by the other steps of the same recording.
 fn speech_level(levels: &[f32]) -> f32 {
     let mut sorted = levels.to_vec();
