@@ -66,7 +66,12 @@ export function App() {
         />
       )
     case 'transcribed':
-      return <ReviewScreen key={meeting.id} meeting={meeting} onBack={back} />
+      return <ReviewScreen
+          key={meeting.id}
+          meeting={meeting}
+          signedIn={setup?.signed_in ?? false}
+          onBack={back}
+        />
     default:
       return (
         <FinishingScreen

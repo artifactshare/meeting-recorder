@@ -85,12 +85,18 @@ fn tool() -> Result<Command> {
     let name = if cfg!(windows) { "meeting-recorder.exe" } else { "meeting-recorder" };
     let mut command = Command::new(std::env::current_exe()?.with_file_name(name));
     command.stdin(Stdio::null()).stdout(Stdio::null());
+    hide_console(&mut command);
+    Ok(command)
+}
+
+/// Without it, a black console window opens on Windows.
+pub fn hide_console(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        /// Without it, a black console window opens.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    Ok(command)
+    #[cfg(not(windows))]
+    let _ = command;
 }

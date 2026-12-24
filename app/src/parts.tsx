@@ -36,8 +36,9 @@ export function CopyButton({ label, text, look, disabled }: {
   )
 }
 
-export function TopBar({ onBack, title, children }: {
+export function TopBar({ onBack, backLabel = '会議の一覧', title, children }: {
   onBack: () => void
+  backLabel?: string
   title?: string
   children?: ReactNode
 }) {
@@ -45,7 +46,7 @@ export function TopBar({ onBack, title, children }: {
     <header className="top-bar">
       <Button look="plain" onClick={onBack}>
         <ArrowLeftIcon />
-        会議の一覧
+        {backLabel}
       </Button>
       {title && <span className="top-bar-title">{title}</span>}
       <div className="top-bar-actions">{children}</div>

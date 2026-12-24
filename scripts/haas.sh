@@ -35,8 +35,8 @@ download "https://github.com/third-intelligence/Haas-ASR/archive/$commit.tar.gz"
 (cd "$work" && tar -xzf haas.tar.gz)
 
 if [[ $RUNNER_OS == macOS ]]; then
-  # What every Apple chip can do.
-  build metal . -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
+  # What every Apple chip can do. The Mac that builds may have an Intel chip.
+  build metal . -DCMAKE_OSX_ARCHITECTURES=arm64 -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
   exit
 fi
 

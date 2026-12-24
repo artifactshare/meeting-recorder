@@ -122,12 +122,15 @@ fn fetch(url: &str, sha256: &str, path: &Path, mut progress: impl FnMut(f64)) ->
 
     let mut hash = Sha256::new();
     io::copy(&mut File::open(&partial)?, &mut HashWriter(&mut hash))?;
-    let actual: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    if actual != sha256 {
+    if hex(&hash.finalize()) != sha256 {
         std::fs::remove_file(&partial)?;
         bail!("the downloaded model is damaged");
     }
     Ok(std::fs::rename(&partial, path)?)
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 struct HashWriter<'a>(&'a mut Sha256);

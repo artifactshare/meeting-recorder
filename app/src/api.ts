@@ -20,13 +20,30 @@ export type Setup = {
   mic_heard: boolean
   /** A newer version was downloaded, and nothing would be interrupted by it. */
   update_ready: boolean
+  /** The app may save transcripts to Artifact Share. */
+  signed_in: boolean
 }
 
 export type Notes = { title: string; memo: string }
 
 export type Segment = { source: 'mic' | 'system'; start: number; end: number; text: string }
 
-export type Detail = { notes: Notes; segments: Segment[]; audio: [string, string] }
+export type Detail = { notes: Notes; segments: Segment[]; audio: [string, string]; transcript_shared: boolean; minutes_shared: boolean }
+
+export type Assistant = 'claude' | 'chatgpt'
+export type SharedText = 'transcript' | 'minutes'
+
+/** `at` is the time in the recording as the transcript writes it. */
+export type Minutes = {
+  overview: string
+  decisions: { text: string; at: string | null }[]
+  todos: { what: string; who: string; due: string; at: string | null }[]
+  topics: { title: string; points: string[]; at: string | null }[]
+}
+export type MinutesView = {
+  work: { state: 'idle' } | { state: 'writing' | 'failed'; assistant: Assistant }
+  minutes: Minutes | null
+}
 
 export const listMeetings = () => invoke<Meeting[]>('meetings')
 export const loadSetup = () => invoke<Setup>('setup')
@@ -40,6 +57,27 @@ export const loadNotes = (id: number) => invoke<Notes>('notes', { id })
 export const saveNotes = (id: number, notes: Notes) => invoke<void>('save_notes', { id, notes })
 export const retryTranscript = (id: number) => invoke<void>('retry', { id })
 export const deleteMeeting = (id: number) => invoke<void>('delete', { id })
+
+/** Opens the browser. Answers the code that it shows too. */
+export const startSignIn = () => invoke<string>('start_sign_in')
+/** Returns once the user has agreed in the browser. */
+export const finishSignIn = () => invoke<void>('finish_sign_in')
+export const cancelSignIn = () => invoke<void>('cancel_sign_in')
+/** Saves the text where only the user can open it, and answers its address. */
+export const saveShared = (id: number, text: SharedText, markdown: string) =>
+  invoke<string>('save_shared', { id, text, markdown })
+export const openShared = (id: number, text: SharedText) => invoke<void>('open_shared', { id, text })
+
+/** The assistants on this PC that the user is signed in to. */
+export const loadAssistants = () => invoke<Assistant[]>('assistants')
+export const loadMinutes = (id: number) => invoke<MinutesView>('minutes', { id })
+/** Returns at once. The minutes show up in `loadMinutes`. */
+export const writeMinutes = (id: number, assistant: Assistant, request: string) =>
+  invoke<void>('write_minutes', { id, assistant, request })
+export const stopMinutes = (id: number) => invoke<void>('stop_minutes', { id })
+
+/** Opens a chat in the browser with `prompt` in its input field. */
+export const askAssistant = (assistant: Assistant, prompt: string) => invoke<void>('ask_assistant', { assistant, prompt })
 
 export async function loadDetail(id: number): Promise<Detail> {
   const { audio, ...rest } = await invoke<Detail>('detail', { id })

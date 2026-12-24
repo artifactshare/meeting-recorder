@@ -9,6 +9,8 @@ use meeting_recorder::folder::{RecordingFolder, Status, write_whole};
 use meeting_recorder::transcript::Segment;
 use serde::{Deserialize, Serialize};
 
+use crate::assistant::Minutes;
+
 pub struct Library {
     root: PathBuf,
 }
@@ -31,6 +33,14 @@ pub struct Meeting {
 pub struct Notes {
     pub title: String,
     pub memo: String,
+}
+
+/// What the app can put on Artifact Share.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum SharedText {
+    Transcript,
+    Minutes,
 }
 
 impl Library {
@@ -105,6 +115,27 @@ impl Library {
             "the meeting is still being worked on"
         );
         Ok(std::fs::remove_dir_all(self.path(id))?)
+    }
+
+    /// What the assistant wrote, if it did.
+    pub fn minutes(&self, id: MeetingId) -> Result<Option<Minutes>> {
+        match std::fs::read(self.minutes_path(id)) {
+            Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn minutes_path(&self, id: MeetingId) -> PathBuf {
+        self.path(id).join("minutes.json")
+    }
+
+    /// Remembers the file on Artifact Share that holds this text.
+    pub fn shared_path(&self, id: MeetingId, text: SharedText) -> PathBuf {
+        self.path(id).join(match text {
+            SharedText::Transcript => "shared-transcript.json",
+            SharedText::Minutes => "shared-minutes.json",
+        })
     }
 
     fn notes_path(&self, id: MeetingId) -> PathBuf {

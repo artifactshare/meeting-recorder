@@ -1,5 +1,5 @@
 name: macOS installer
-description: Builds meeting-recorder.dmg and checks the app inside.
+description: Builds meeting-recorder.dmg for Apple chips, on a Mac of either kind.
 inputs:
   release:
     description: Settings of a release for `tauri build --config`. Without them, the app cannot be updated to this build.
@@ -9,7 +9,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - run: cargo build --release --locked
+    - run: cargo build --release --locked --target aarch64-apple-darwin
       shell: bash
       env:
         MACOSX_DEPLOYMENT_TARGET: "26.0"
@@ -29,7 +29,7 @@ runs:
     - name: Collect what the app starts
       run: |
         mkdir -p "app/src-tauri/binaries"
-        cp target/release/meeting-recorder "app/src-tauri/binaries/meeting-recorder-aarch64-apple-darwin"
+        cp target/aarch64-apple-darwin/release/meeting-recorder "app/src-tauri/binaries/meeting-recorder-aarch64-apple-darwin"
         xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos26.0 macos/speech.swift -o "app/src-tauri/binaries/macos-speech-aarch64-apple-darwin"
       shell: bash
       env:
@@ -40,9 +40,13 @@ runs:
     - run: pnpm build
       working-directory: app
       shell: bash
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: cargo-about-0.9.3
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/notices.sh') }}
     - run: scripts/notices.sh
       shell: bash
-    - run: pnpm tauri build --config src-tauri/installer.macos.json --config "$RELEASE" -- --locked
+    - run: pnpm tauri build --target aarch64-apple-darwin --config src-tauri/installer.macos.json --config "$RELEASE" -- --locked
       working-directory: app
       shell: bash
       env:
@@ -50,7 +54,7 @@ runs:
         TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.signing-key }}
         TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         MACOSX_DEPLOYMENT_TARGET: "26.0"
-    - run: mv target/release/bundle/dmg/*.dmg meeting-recorder.dmg
+    - run: mv target/aarch64-apple-darwin/release/bundle/dmg/*.dmg meeting-recorder.dmg
       shell: bash
     - name: Check the app inside
       run: |
@@ -58,18 +62,8 @@ runs:
         app="/tmp/dmg/Meeting Recorder.app"
         codesign --verify --deep --strict "$app"
         plutil -p "$app/Contents/Info.plist" | grep UsageDescription
-        "$app/Contents/MacOS/meeting-recorder" --version
+        for program in "$app/Contents/MacOS/"*; do lipo "$program" -verify_arch arm64; done
         test -x "$app/Contents/MacOS/macos-speech"
         ls -l "$app/Contents/Resources/notices"
-        read -r url sha256 < <(sed -nE 's/^const (URL|SHA256): &str = "(.+)";/\2/p' app/src-tauri/src/model.rs | xargs)
-        mkdir model meeting
-        curl -fsSL --retry 3 -o "model/$(basename "$url")" "$url"
-        echo "$sha256  model/$(basename "$url")" | shasum -a 256 -c
-        cp samples/mic.wav meeting/mic.wav
-        cp samples/remote.wav meeting/system.wav
-        touch meeting/recording.lock
-        "$app/Contents/MacOS/meeting-recorder" recover meeting
-        # The virtual machine may have no usable GPU.
-        "$app/Contents/MacOS/meeting-recorder" transcribe meeting --models model --engine "metal=$app/Contents/MacOS" --engine "cpu=$app/Contents/MacOS"
         hdiutil detach /tmp/dmg
       shell: bash
