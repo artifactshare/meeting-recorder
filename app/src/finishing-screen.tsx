@@ -1,17 +1,35 @@
-import { type Meeting, retryTranscript } from './api'
-import { duration, startedAt } from './format'
-import { Button, MemoField, TitleField, useNotes } from './parts'
+import { useState } from 'react'
 
-export function FinishingScreen({ meeting, modelReady, onRetried }: {
+import { type Meeting, retryTranscript, takeBackTranscript } from './api'
+import { duration, startedAt } from './format'
+import { Button, ErrorNote, MemoField, TitleField, useNotes } from './parts'
+
+export function FinishingScreen({ meeting, modelReady, onChanged }: {
   meeting: Meeting
   modelReady: boolean
-  onRetried: () => Promise<void>
+  onChanged: () => Promise<void>
 }) {
   const { notes, change, error } = useNotes(meeting.id)
+  const [stuck, setStuck] = useState(false)
   const retry = async () => {
     await retryTranscript(meeting.id)
-    await onRetried()
+    await onChanged()
   }
+  const takeBack = async () => {
+    try {
+      await takeBackTranscript(meeting.id)
+      await onChanged()
+    } catch (e) {
+      console.error(e)
+      setStuck(true)
+    }
+  }
+  const back = meeting.has_previous && (
+    <>
+      <Button onClick={takeBack}>前の文字起こしに戻す</Button>
+      {stuck && <ErrorNote>元に戻せませんでした。もう一度お試しください</ErrorNote>}
+    </>
+  )
 
   return (
     <main className="page">
@@ -24,10 +42,13 @@ export function FinishingScreen({ meeting, modelReady, onRetried }: {
         {meeting.failure ? (
           <section>
             <h2>文字にできませんでした</h2>
-            <p className="lead">録音は残っています。ほかのアプリを閉じてから、もう一度お試しください。</p>
-            <Button look="primary" onClick={retry}>
-              やり直す
-            </Button>
+            <p className="lead">録音{meeting.has_previous && 'と前の文字起こし'}は残っています。ほかのアプリを閉じてから、もう一度お試しください。</p>
+            <div className="actions">
+              <Button look="primary" onClick={retry}>
+                やり直す
+              </Button>
+              {back}
+            </div>
             <details>
               <summary>詳しい内容</summary>
               <pre>{meeting.failure}</pre>
@@ -39,6 +60,7 @@ export function FinishingScreen({ meeting, modelReady, onRetried }: {
             <p className="lead">
               録音は保存してあります。{modelReady ? '前の会議が終わりしだい' : '文字起こしの準備が終わりしだい'}、自動で始めます。
             </p>
+            {back}
           </section>
         ) : (
           <section>
@@ -50,6 +72,7 @@ export function FinishingScreen({ meeting, modelReady, onRetried }: {
             <p className="lead">
               録音は保存してあります。ほかの画面に移っても続きます。アプリを終了すると、次に開いたときに最初から作り直します。
             </p>
+            {back}
           </section>
         )}
         <section className="finishing-memo">

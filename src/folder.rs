@@ -10,6 +10,7 @@
 //! | `transcript.lock` | locked by the transcriber for as long as it runs |
 //! | `transcribing/` | its unfinished work |
 //! | `transcript.json` | the transcript is complete |
+//! | `previous.json` | the transcript to go back to while a new one is made |
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
@@ -176,7 +177,35 @@ impl RecordingFolder {
     }
 
     pub fn save_transcript(&self, transcript: &Transcript) -> Result<()> {
-        write_whole(&self.transcript_path(), &serde_json::to_vec_pretty(transcript)?)
+        write_whole(&self.transcript_path(), &serde_json::to_vec_pretty(transcript)?)?;
+        let _ = std::fs::remove_file(self.previous_path());
+        Ok(())
+    }
+
+    /// Puts the transcript aside, so that the recording waits for a new one.
+    pub fn redo_transcript(&self) -> Result<()> {
+        let _lock = self.lock_transcript()?;
+        Ok(std::fs::rename(self.transcript_path(), self.previous_path())?)
+    }
+
+    /// Takes the transcript back that was put aside, unless the new one is complete.
+    pub fn restore_transcript(&self) -> Result<()> {
+        let _lock = self.lock_transcript()?;
+        // The one who made the new one may have been stopped in the middle.
+        let _ = std::fs::remove_dir_all(self.scratch_path());
+        if self.has_previous_transcript() {
+            std::fs::rename(self.previous_path(), self.transcript_path())?;
+        }
+        Ok(())
+    }
+
+    /// Whether a transcript was put aside, and the new one is not complete.
+    pub fn has_previous_transcript(&self) -> bool {
+        self.previous_path().exists() && !self.transcript_path().exists()
+    }
+
+    pub fn previous_transcript(&self) -> Result<Option<Transcript>> {
+        read_json(&self.previous_path())
     }
 
     /// Where the transcriber keeps work that is worthless once it stops.
@@ -212,6 +241,10 @@ impl RecordingFolder {
 
     fn transcript_path(&self) -> PathBuf {
         self.path.join("transcript.json")
+    }
+
+    fn previous_path(&self) -> PathBuf {
+        self.path.join("previous.json")
     }
 
     fn lock_path(&self) -> PathBuf {
@@ -349,6 +382,31 @@ mod tests {
         let _lock = folder.lock_transcript().unwrap();
         folder.save_transcript(&Transcript { engine: "cpu".into(), segments: Vec::new() }).unwrap();
         assert!(matches!(folder.status().unwrap(), Status::Transcribed));
+    }
+
+    #[test]
+    fn a_transcript_stays_until_the_new_one_is_complete() {
+        let Temp(folder) = &Temp::new("redo");
+        let save = |engine: &str| {
+            folder.save_transcript(&Transcript { engine: engine.into(), segments: Vec::new() }).unwrap();
+        };
+        let engine = || folder.transcript().unwrap().map(|transcript| transcript.engine);
+        drop(folder.start().unwrap());
+        folder.recover().unwrap();
+        assert!(folder.redo_transcript().is_err());
+        save("old");
+        folder.redo_transcript().unwrap();
+        assert!(matches!(folder.status().unwrap(), Status::Recorded) && folder.has_previous_transcript());
+        std::fs::create_dir(folder.scratch_path()).unwrap();
+        folder.restore_transcript().unwrap();
+        assert_eq!(engine().as_deref(), Some("old"));
+        assert!(!folder.scratch_path().exists());
+
+        folder.redo_transcript().unwrap();
+        save("new");
+        assert!(!folder.has_previous_transcript());
+        folder.restore_transcript().unwrap();
+        assert_eq!(engine().as_deref(), Some("new"));
     }
 
     #[test]

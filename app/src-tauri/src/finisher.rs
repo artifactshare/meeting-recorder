@@ -108,6 +108,24 @@ impl Finisher {
         self.state.lock().unwrap().failures.remove(&id);
     }
 
+    /// Makes the transcript of a meeting anew.
+    pub fn redo(&self, library: &Library, id: MeetingId) -> Result<()> {
+        let _state = self.state.lock().unwrap();
+        library.recording(id).redo_transcript()
+    }
+
+    /// Gives up on a new transcript and takes the previous one back.
+    pub fn go_back(&self, library: &Library, id: MeetingId) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(running) = state.running.as_mut().filter(|running| running.id == id) {
+            running.transcriber.kill()?;
+            running.transcriber.wait()?;
+            state.running = None;
+        }
+        state.failures.remove(&id);
+        library.recording(id).restore_transcript()
+    }
+
     pub fn is_idle(&self) -> bool {
         self.state.lock().unwrap().running.is_none()
     }

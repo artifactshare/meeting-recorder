@@ -58,13 +58,14 @@ export function App() {
           meeting={meeting}
           signedIn={setup?.signed_in ?? false}
           onDeleted={leave}
+          onRedone={refresh}
         />
       ) : (
         <FinishingScreen
           key={meeting.id}
           meeting={meeting}
           modelReady={setup?.model.state === 'ready'}
-          onRetried={refresh}
+          onChanged={refresh}
         />
       )}
     </>

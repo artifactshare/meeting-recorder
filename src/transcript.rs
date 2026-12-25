@@ -1,5 +1,6 @@
 //! Writes the transcript of a finished recording.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::ops::Range;
@@ -118,16 +119,40 @@ fn voices(
     (Vec::new(), 0.0)
 }
 
-/// Numbers the voices as they appear in the transcript. Some never got a segment of their own.
-fn renumber(segments: &mut [Segment]) {
-    let mut heard: Vec<usize> = Vec::new();
+/// Numbers the voices as they appear in the transcript. Some never got a segment of their own. A
+/// voice that was heard in `previous` keeps its number, because the user gives names to numbers.
+fn renumber(segments: &mut [Segment], previous: &[Turn]) {
+    let mut shared: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    for Segment { start, end, speaker, .. } in segments.iter() {
+        let Some(voice) = speaker else { continue };
+        for turn in previous {
+            let seconds = turn.end.min(*end) - turn.start.max(*start);
+            if seconds > 0.0 {
+                *shared.entry((*voice, turn.speaker)).or_default() += seconds;
+            }
+        }
+    }
+    let mut pairs: Vec<_> = shared.into_iter().collect();
+    pairs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut numbers: BTreeMap<usize, usize> = BTreeMap::new();
+    for ((voice, number), _) in pairs {
+        if !numbers.contains_key(&voice) && !numbers.values().any(|taken| *taken == number) {
+            numbers.insert(voice, number);
+        }
+    }
+    let mut next = previous.iter().map(|turn| turn.speaker + 1).max().unwrap_or(0);
     for speaker in segments.iter_mut().filter_map(|segment| segment.speaker.as_mut()) {
-        let number = heard.iter().position(|known| known == speaker);
-        *speaker = number.unwrap_or_else(|| {
-            heard.push(*speaker);
-            heard.len() - 1
+        *speaker = *numbers.entry(*speaker).or_insert_with(|| {
+            next += 1;
+            next - 1
         });
     }
+}
+
+/// Who spoke when, as an earlier transcript tells it.
+fn turns_of(transcript: Transcript) -> Vec<Turn> {
+    let turn = |s: Segment| s.speaker.map(|speaker| Turn { start: s.start, end: s.end, speaker });
+    transcript.segments.into_iter().filter_map(turn).collect()
 }
 
 /// The recognizers answer a noise or a cut-off breath with an empty text or a lone "。".
@@ -190,14 +215,18 @@ pub fn transcribe(
     // An earlier run may have died here.
     let work = Scratch::new(folder.scratch_path())?;
     folder.save_progress(0.0)?;
-    let (turns, begun) = voices(folder, &work, diarizers, models);
+    let previous = folder.previous_transcript()?.map(turns_of).unwrap_or_default();
+    let (mut turns, begun) = voices(folder, &work, diarizers, models);
+    if turns.is_empty() {
+        turns.clone_from(&previous);
+    }
     let mut failures = Vec::new();
     for engine in engines {
         match engine.transcribe(folder, &work, models, &turns, begun) {
             Ok(mut segments) => {
                 segments.retain(|segment| says_something(&segment.text));
                 segments.sort_by(|a, b| a.start.total_cmp(&b.start));
-                renumber(&mut segments);
+                renumber(&mut segments, &previous);
                 let transcript = Transcript { engine: engine.name().into(), segments };
                 folder.save_transcript(&transcript)?;
                 return Ok(transcript);
@@ -445,8 +474,25 @@ mod tests {
                 source: Source::System, start: 0.0, end: 1.0, speaker, text: "はい".into()
             };
         let mut segments = [Some(2), None, Some(0), Some(2)].map(segment);
-        renumber(&mut segments);
+        renumber(&mut segments, &[]);
         assert_eq!(segments.map(|segment| segment.speaker), [Some(0), None, Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn a_voice_keeps_its_number_in_a_new_transcript() {
+        let segment = |start, end, speaker| Segment {
+            source: Source::System,
+            start,
+            end,
+            speaker: Some(speaker),
+            text: "はい".into(),
+        };
+        let previous = [segment(0.0, 5.0, 0), segment(5.0, 9.0, 1)].to_vec();
+        let previous = turns_of(Transcript { engine: "cpu".into(), segments: previous });
+        // The voices come in another order, and one more is told apart.
+        let mut segments = [segment(0.0, 1.0, 0), segment(1.0, 5.5, 1), segment(5.5, 9.0, 2)];
+        renumber(&mut segments, &previous);
+        assert_eq!(segments.map(|segment| segment.speaker), [Some(2), Some(0), Some(1)]);
     }
 
     #[test]

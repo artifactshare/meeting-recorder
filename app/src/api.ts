@@ -13,6 +13,8 @@ export type Meeting = {
   status: Status
   remaining_seconds: number | null
   failure: string | null
+  /** The transcript is being made anew, and the previous one can be taken back. */
+  has_previous: boolean
 }
 
 export type Setup = {
@@ -73,6 +75,9 @@ export const stopMeeting = (id: number) => invoke<void>('stop', { id })
 export const loadNotes = (id: number) => invoke<Notes>('notes', { id })
 export const saveNotes = (id: number, notes: Notes) => invoke<void>('save_notes', { id, notes })
 export const retryTranscript = (id: number) => invoke<void>('retry', { id })
+/** Makes the transcript anew. The previous one stays until that is done. */
+export const redoTranscript = (id: number) => invoke<void>('redo', { id })
+export const takeBackTranscript = (id: number) => invoke<void>('go_back', { id })
 export const deleteMeeting = (id: number) => invoke<void>('delete', { id })
 
 /** Opens the browser. Answers the code that it shows too. */
