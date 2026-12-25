@@ -132,6 +132,8 @@ struct MeetingView {
     remaining_seconds: Option<f64>,
     /// Why there is no transcript.
     failure: Option<String>,
+    /// The transcript is being made anew, and the previous one can be taken back.
+    has_previous: bool,
 }
 
 #[derive(Serialize)]
@@ -177,6 +179,7 @@ fn meetings(app: State<Arc<App>>) -> Answer<Vec<MeetingView>> {
             _ => None,
         },
         failure: app.finisher.failure(meeting.id),
+        has_previous: app.library.recording(meeting.id).has_previous_transcript(),
         meeting,
     };
     Ok(meetings.into_iter().map(view).collect())
@@ -288,6 +291,17 @@ fn detail(app: State<Arc<App>>, id: MeetingId) -> Answer<Detail> {
 #[tauri::command(async)]
 fn retry(app: State<Arc<App>>, id: MeetingId) {
     app.finisher.retry(id);
+}
+
+/// Makes the transcript anew. The previous one stays until that is done.
+#[tauri::command(async)]
+fn redo(app: State<Arc<App>>, id: MeetingId) -> Answer<()> {
+    app.finisher.redo(&app.library, id).map_err(text)
+}
+
+#[tauri::command(async)]
+fn go_back(app: State<Arc<App>>, id: MeetingId) -> Answer<()> {
+    app.finisher.go_back(&app.library, id).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -414,6 +428,8 @@ fn main() {
             save_notes,
             detail,
             retry,
+            redo,
+            go_back,
             delete,
             start_sign_in,
             finish_sign_in,

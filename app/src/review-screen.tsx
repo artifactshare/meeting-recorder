@@ -1,7 +1,7 @@
-import { LockSimpleIcon, PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react'
+import { ArrowClockwiseIcon, LockSimpleIcon, PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react'
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
-import { type Detail, type Meeting, type SharedText, deleteMeeting, loadDetail, openShared } from './api'
+import { type Detail, type Meeting, type SharedText, deleteMeeting, loadDetail, openShared, redoTranscript } from './api'
 import { clock, duration, markdown, minutesMarkdown, namer, plainText, startedAt, titleOf, voicesIn } from './format'
 import {
   AskedScreen,
@@ -20,10 +20,11 @@ import { Button, CopyButton, ErrorNote, MemoField, TitleField, useNotes } from '
 const TABS = { minutes: '議事録', transcript: '文字起こし', memo: 'メモ' }
 type Tab = keyof typeof TABS
 
-export function ReviewScreen({ meeting, signedIn, onDeleted }: {
+export function ReviewScreen({ meeting, signedIn, onDeleted, onRedone }: {
   meeting: Meeting
   signedIn: boolean
   onDeleted: () => void
+  onRedone: () => Promise<void>
 }) {
   const { notes, change, error } = useNotes(meeting.id)
   const [detail, setDetail] = useState<Detail>()
@@ -65,6 +66,7 @@ export function ReviewScreen({ meeting, signedIn, onDeleted }: {
     <div className="screen">
       <header className="meeting-bar">
         <Whereabouts id={meeting.id} detail={detail} />
+        {tab === 'transcript' && <RedoButton onRedo={() => redoTranscript(meeting.id)} onRedone={onRedone} />}
         {tab === 'transcript' && (
           <CopyButton
             look="ghost"
@@ -127,7 +129,12 @@ export function ReviewScreen({ meeting, signedIn, onDeleted }: {
           {tab === 'transcript' && (
             <>
               {notes && (
-                <VoiceNames voices={voices} names={notes.speakers} onChange={(speakers) => change({ speakers })} />
+                <VoiceNames
+                  voices={voices}
+                  isHeard={(voice) => voices.length === 1 || segments.some((s) => s.speaker === voice)}
+                  names={notes.speakers}
+                  onChange={(speakers) => change({ speakers })}
+                />
               )}
               <ol className="transcript">
                 {segments.map((segment) => (
@@ -152,8 +159,10 @@ export function ReviewScreen({ meeting, signedIn, onDeleted }: {
 }
 
 /** Lets the user name the voices from the PC. The transcript shows the names at once. */
-function VoiceNames({ voices, names, onChange }: {
+function VoiceNames({ voices, isHeard, names, onChange }: {
   voices: string[]
+  /** A new transcript may no longer hold a voice of the previous one. */
+  isHeard: (voice: number) => boolean
   names: string[]
   onChange: (names: string[]) => void
 }) {
@@ -161,15 +170,18 @@ function VoiceNames({ voices, names, onChange }: {
   return (
     <div className="voice-names" role="group" aria-labelledby="voice-names">
       <span id="voice-names">相手の名前</span>
-      {voices.map((voice, i) => (
-        <input
-          key={voice}
-          aria-label={`${voice}の名前`}
-          value={names[i] ?? ''}
-          placeholder={voice}
-          onChange={(e) => onChange(voices.map((_, j) => (j === i ? e.target.value : (names[j] ?? ''))))}
-        />
-      ))}
+      {voices.map(
+        (voice, i) =>
+          isHeard(i) && (
+            <input
+              key={voice}
+              aria-label={`${voice}の名前`}
+              value={names[i] ?? ''}
+              placeholder={voice}
+              onChange={(e) => onChange(voices.map((_, j) => (j === i ? e.target.value : (names[j] ?? ''))))}
+            />
+          ),
+      )}
     </div>
   )
 }
@@ -290,6 +302,41 @@ function Player({ player, length }: { player: ReturnType<typeof usePlayer>; leng
         </>
       )}
     </footer>
+  )
+}
+
+/** Reads the recording again, for example after an update that understands speech better. */
+function RedoButton({ onRedo, onRedone }: { onRedo: () => Promise<void>; onRedone: () => Promise<void> }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [failed, setFailed] = useState(false)
+  const redo = async () => {
+    try {
+      await onRedo()
+      await onRedone()
+    } catch (e) {
+      console.error(e)
+      setFailed(true)
+    }
+  }
+  return (
+    <>
+      <Button look="ghost" title="文字起こしをやり直す" onClick={() => dialog.current?.showModal()}>
+        <ArrowClockwiseIcon />
+        やり直す
+      </Button>
+      <dialog ref={dialog} aria-labelledby="redo-title" onClose={() => setFailed(false)}>
+        <h2 id="redo-title">録音から文字起こしをやり直しますか？</h2>
+        <p>いまのアプリで、最初から文字にします。以前の版で録音した会議は、前より正確になることがあります。</p>
+        <p>終わると、いまの文字起こしと入れ替わります。途中でやめれば元に戻せます。相手の名前、メモ、議事録は残ります。</p>
+        {failed && <ErrorNote>始められませんでした。もう一度お試しください</ErrorNote>}
+        <div className="dialog-actions">
+          <Button onClick={() => dialog.current?.close()}>やめる</Button>
+          <Button look="primary" onClick={redo}>
+            文字起こしをやり直す
+          </Button>
+        </div>
+      </dialog>
+    </>
   )
 }
 
