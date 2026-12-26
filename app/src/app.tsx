@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { type Meeting, type Setup, listMeetings, loadSetup } from './api'
+import { type Meeting, type Setup, listMeetings, loadSetup, onNewMeeting } from './api'
 import { FinishingScreen } from './finishing-screen'
 import { NewMeetingScreen } from './new-meeting-screen'
 import { RecordingScreen } from './recording-screen'
@@ -41,6 +41,8 @@ export function App() {
   }, [refresh, poll])
 
   const leave = () => setOpenId(undefined)
+
+  useEffect(() => onNewMeeting(() => setOpenId(undefined)), [])
 
   // A recording takes the screen, also after the app was restarted in the middle of it.
   if (recording?.status.state === 'recording') {

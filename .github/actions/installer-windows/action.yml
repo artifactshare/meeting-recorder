@@ -80,4 +80,12 @@ runs:
         if ($LASTEXITCODE -ne 0) { throw 'the command in the skill for AI agents does not work' }
         $lines
         ./scripts/press.ps1 録音を始める
-        Stop-Process $running
+        # A link on a web page shows the running app, and starts it when it is closed.
+        Start-Process artifact-share://record
+        Start-Sleep 5
+        $apps = @(Get-Process meeting-recorder-app)
+        if ($apps.Count -ne 1 -or $apps[0].Id -ne $running.Id) { throw "the link left $($apps.Count) apps running" }
+        Stop-Process -PassThru $running | Wait-Process
+        Start-Process artifact-share://record
+        ./scripts/press.ps1 録音を始める
+        Stop-Process -Name meeting-recorder-app

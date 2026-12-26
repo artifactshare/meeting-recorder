@@ -20,8 +20,10 @@ use meeting_recorder::transcript::Segment;
 use reqwest::Url;
 use serde::Serialize;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
 };
+use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::open_url;
 
 use crate::artifact_share::{ArtifactShare, SignIn};
@@ -96,6 +98,30 @@ impl App {
 
 const MAIN: &str = "main";
 const NOTICE: &str = "notice";
+
+/// The link that a web page opens the app with.
+const RECORD_LINK: &str = "artifact-share://record";
+
+fn show_main(tauri: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = tauri.get_webview_window(MAIN) else { return Ok(()) };
+    window.unminimize()?;
+    window.set_focus()
+}
+
+/// Shows where a recording starts. Any web page can open the link, so it never starts one itself.
+fn follow_link(tauri: &AppHandle, urls: &[Url]) {
+    if !urls.iter().any(is_record_link) {
+        return;
+    }
+    if let Err(error) = show_main(tauri).and_then(|()| tauri.emit_to(MAIN, "new-meeting", ())) {
+        eprintln!("cannot follow the link: {error}");
+    }
+}
+
+/// Browsers may add a slash at the end.
+fn is_record_link(url: &Url) -> bool {
+    url.as_str().trim_end_matches('/') == RECORD_LINK
+}
 
 /// A small window in the corner, over the meeting. Unlike a notification of the system, it needs no
 /// permission and has buttons on every system.
@@ -240,10 +266,8 @@ fn answer_notice(app: State<Arc<App>>, tauri: AppHandle, accept: bool) -> Answer
     match app.calls.notice() {
         Some(Notice::Started { .. }) if accept => {
             app.start().map_err(text)?;
-            if let Some(window) = tauri.get_webview_window(MAIN) {
-                // The recording runs, so a window that does not come up is no failure.
-                let _ = window.unminimize().and_then(|()| window.set_focus());
-            }
+            // The recording runs, so a window that does not come up is no failure.
+            let _ = show_main(&tauri);
         }
         Some(Notice::Ending) if accept => {
             if let Some(id) = app.active_recording().map_err(text)? {
@@ -433,7 +457,14 @@ fn computer_name() -> String {
 }
 
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Has to come first. A second start, such as by a link, ends there and shows the first app.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|tauri, _, _| {
+        let _ = show_main(tauri);
+    }));
+    let app = builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             meetings,
@@ -500,6 +531,8 @@ fn main() {
                 eprintln!("cannot bring the skill for agents up to date: {error:#}");
             }
             tauri.manage(app.clone());
+            let handle = tauri.handle().clone();
+            tauri.deep_link().on_open_url(move |event| follow_link(&handle, &event.urls()));
             let downloader = app.clone();
             std::thread::spawn(move || downloader.models.download());
             if !cfg!(debug_assertions) {
@@ -537,4 +570,18 @@ fn main() {
             app.finisher.stop();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_record_link_is_followed() {
+        let is_followed = |url: &str| is_record_link(&Url::parse(url).unwrap());
+        assert!(is_followed("artifact-share://record"));
+        assert!(is_followed("artifact-share://record/"));
+        assert!(!is_followed("artifact-share://delete"));
+        assert!(!is_followed("https://record/"));
+    }
 }
