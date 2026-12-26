@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 export type Status =
   | { state: 'empty' | 'interrupted' | 'recorded' | 'transcribed' }
@@ -77,6 +78,11 @@ export const loadSetup = () => invoke<Setup>('setup')
 export const tryRecording = () => invoke<boolean>('try_recording')
 /** Does not return when it worked, because the new version starts. */
 export const updateApp = () => invoke<void>('update')
+/** Calls `show` when a web page asks for a new meeting. Answers how to stop that. */
+export function onNewMeeting(show: () => void) {
+  const stop = listen('new-meeting', show)
+  return () => void stop.then((unlisten) => unlisten())
+}
 export const startMeeting = () => invoke<number>('start')
 export const stopMeeting = (id: number) => invoke<void>('stop', { id })
 export const loadNotes = (id: number) => invoke<Notes>('notes', { id })

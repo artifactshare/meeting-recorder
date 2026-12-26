@@ -73,6 +73,7 @@ runs:
         app="/tmp/dmg/Meeting Recorder.app"
         codesign --verify --deep --strict "$app"
         plutil -p "$app/Contents/Info.plist" | grep UsageDescription
+        plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Contents/Info.plist" | grep -x artifact-share
         for program in "$app/Contents/MacOS/"* "$app/Contents/Resources/speakers/metal/bin/nemo-speech"; do lipo "$program" -verify_arch arm64; done
         test -x "$app/Contents/MacOS/macos-speech"
         ls -l "$app/Contents/Resources/notices"

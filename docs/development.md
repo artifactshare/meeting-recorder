@@ -49,6 +49,10 @@ xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.6
 
 `haas-gguf` は `scripts/haas.sh` が、NeMo-Speech.cpp は `scripts/speakers.sh` が用意します。どちらも GitHub Actions の Windows と Mac で動かす前提です。
 
+## ブラウザから開く
+
+`artifact-share://record` というリンクで、アプリの「会議を録音する」の画面が開きます。どのウェブページからも開けるので、リンクだけで録音は始めません。
+
 ## 確認
 
 変更を出す前に、次を通します。
