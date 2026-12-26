@@ -1,7 +1,7 @@
 import { ArrowClockwiseIcon, LockSimpleIcon, PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react'
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
-import { type Detail, type Meeting, type Notes, type SharedText, deleteMeeting, loadDetail, openShared, openTodos, redoTranscript } from './api'
+import { type Detail, type Meeting, type Notes, type SharedText, deleteMeeting, loadDetail, openShared, openTodos, redoTranscript, saveShared } from './api'
 import { FollowField, useFollowed } from './follow'
 import { clock, duration, markdown, minutesMarkdown, namer, plainText, startedAt, titleOf, voicesIn } from './format'
 import {
@@ -16,15 +16,19 @@ import {
   useSharing,
 } from './minutes'
 import { MinutesEditor } from './minutes-editor'
+import { PageState, UploadField, hasPage, pageLabel, updatePage } from './pages'
 import { Button, CopyButton, ErrorNote, MemoField, TitleField, useNotes } from './parts'
 
 const TABS = { minutes: '議事録', transcript: '文字起こし', memo: 'メモ' }
 type Tab = keyof typeof TABS
 
-export function ReviewScreen({ meeting, meetings, signedIn, onDeleted, onRedone }: {
+export function ReviewScreen({ meeting, meetings, signedIn, hasPages, pageFails, onDeleted, onRedone }: {
   meeting: Meeting
   meetings: Meeting[]
   signedIn: boolean
+  hasPages: boolean
+  /** The page could not be brought to Artifact Share. */
+  pageFails: boolean
   onDeleted: () => void
   onRedone: () => Promise<void>
 }) {
@@ -35,7 +39,7 @@ export function ReviewScreen({ meeting, meetings, signedIn, onDeleted, onRedone 
   const [request, setRequest] = useState<Request>()
   const [tab, setTab] = useState<Tab>('minutes')
   const minutes = useMinutes(meeting.id)
-  const sharing = useSharing(meeting.id, signedIn)
+  const sharing = useSharing(signedIn)
   const player = usePlayer(detail?.audio)
 
   useEffect(() => {
@@ -73,12 +77,19 @@ export function ReviewScreen({ meeting, meetings, signedIn, onDeleted, onRedone 
     const carried = part.follows ? await openTodos(part.follows).catch(() => []) : []
     minutes.change((m) => ({ ...m, todos: [...carried, ...m.todos.filter((todo) => todo.since === null)] }))
   }
+  const hasWords = segments.length > 0 || written !== undefined || !!notes?.memo.trim()
+  const upload = hasPages && hasWords ? meeting.upload : null
+  const isKept = hasPage(upload) && !upload?.on
   if (request) return <AskedScreen request={request} onBack={() => setRequest(undefined)} />
 
   return (
     <div className="screen">
       <header className="meeting-bar">
-        <Whereabouts id={meeting.id} detail={detail} />
+        {upload && (upload.on || hasPage(upload)) ? (
+          <PageState upload={upload} fails={pageFails} signedIn={signedIn} />
+        ) : (
+          <Whereabouts id={meeting.id} detail={detail} />
+        )}
         {tab === 'transcript' && <RedoButton onRedo={() => redoTranscript(meeting.id)} onRedone={onRedone} />}
         {tab === 'transcript' && (
           <CopyButton
@@ -92,18 +103,30 @@ export function ReviewScreen({ meeting, meetings, signedIn, onDeleted, onRedone 
         {tab === 'minutes' && document && <CopyButton look="ghost" size="icon" label="議事録をコピー" text={document} />}
         <DeleteButton
           title={title}
-          shared={detail ? detail.transcript_shared || detail.minutes_shared : false}
+          shared={detail ? detail.transcript_shared || detail.minutes_shared || hasPage(meeting.upload) : false}
           onDelete={() => deleteMeeting(meeting.id)}
           onDeleted={onDeleted}
         />
-        {document && (
+        {upload ? (
           <SaveButton
             id={meeting.id}
             sharing={sharing}
-            document={document}
-            shared={detail?.minutes_shared ?? false}
-            onShared={() => setDetail((loaded) => loaded && { ...loaded, minutes_shared: true })}
+            look={written ? 'primary' : 'plain'}
+            label={pageLabel(upload, signedIn)}
+            save={async () => isKept || upload.page === 'current' || updatePage(meeting, true)}
+            onSaved={() => !isKept && !notes?.uploads && change({ uploads: true })}
           />
+        ) : (
+          document && (
+            <SaveButton
+              id={meeting.id}
+              sharing={sharing}
+              look="primary"
+              label={detail?.minutes_shared ? 'Artifact Share で開く' : 'Artifact Share に保存'}
+              save={() => saveShared(meeting.id, 'minutes', document())}
+              onSaved={() => setDetail((loaded) => loaded && { ...loaded, minutes_shared: true })}
+            />
+          )
         )}
       </header>
       {/* Does not scroll, because the button above asks for it. */}
@@ -118,6 +141,7 @@ export function ReviewScreen({ meeting, meetings, signedIn, onDeleted, onRedone 
             {meeting.seconds !== null && `、${duration(meeting.seconds)}`}
           </p>
           <FollowField meeting={meeting} meetings={meetings} notes={notes} onChange={follow} />
+          {upload && <UploadField upload={meeting.upload} notes={notes} onChange={change} />}
           <div className="tabs" role="group" aria-label="表示する内容">
             {(Object.keys(TABS) as Tab[]).map((name) => (
               <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
@@ -140,11 +164,11 @@ export function ReviewScreen({ meeting, meetings, signedIn, onDeleted, onRedone 
                 onChange={minutes.change}
                 onPlay={player.playFrom}
               />
-              <MinutesRedo minutes={minutes} source={source} />
+              <MinutesRedo minutes={minutes} source={source} uploads={hasPages && notes?.uploads === true} />
             </>
           )}
           {tab === 'minutes' && !written && segments.length > 0 && (
-            <MinutesMaker title={title} minutes={minutes} sharing={sharing} source={source} onAsked={asked} />
+            <MinutesMaker id={meeting.id} title={title} minutes={minutes} sharing={sharing} source={source} onAsked={asked} />
           )}
           {tab !== 'memo' && !written && detail && segments.length === 0 && (
             <p className="lead">話し声は見つかりませんでした。</p>

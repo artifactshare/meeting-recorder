@@ -19,6 +19,7 @@ use meeting_recorder::folder::{Source, Status};
 use meeting_recorder::transcript::Segment;
 use reqwest::Url;
 use serde::Serialize;
+use serde_json::Value;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
     WindowEvent,
@@ -26,7 +27,7 @@ use tauri::{
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::open_url;
 
-use crate::artifact_share::{ArtifactShare, SignIn};
+use crate::artifact_share::{ArtifactShare, PageContent, SignIn};
 use crate::assistant::{Assistant, Desk, Work};
 use crate::calls::{Calls, Notice};
 use crate::finisher::Finisher;
@@ -66,8 +67,41 @@ impl App {
         let _starting = self.starting.lock().unwrap();
         match self.active_recording()? {
             Some(id) => Ok(id),
-            None => tools::record(&self.library, None),
+            None => {
+                let notes = Notes { uploads: self.share.has_pages(), ..Notes::default() };
+                tools::record(&self.library, &notes, None)
+            }
         }
+    }
+
+    /// Learns for as long as the app runs whether the user's workspace has pages for meetings.
+    fn watch_pages(&self) {
+        const PERIOD: Duration = Duration::from_secs(60 * 60);
+        loop {
+            self.look_for_pages();
+            std::thread::sleep(PERIOD);
+        }
+    }
+
+    fn look_for_pages(&self) {
+        if !self.share.is_signed_in() {
+            return;
+        }
+        if let Err(error) = self.share.look_for_pages() {
+            eprintln!("cannot ask for the pages of meetings: {error:#}");
+        }
+    }
+
+    fn upload(&self, id: MeetingId) -> anyhow::Result<Upload> {
+        let stamp = self.library.stamp(id)?;
+        let shared = artifact_share::shared(&self.library.shared_path(id, SharedText::Minutes))?;
+        let page = match shared {
+            None => Page::None,
+            Some(shared) if shared.gone => Page::Gone,
+            Some(shared) if shared.stamp == stamp => Page::Current,
+            Some(_) => Page::Old,
+        };
+        Ok(Upload { on: self.library.notes(id)?.uploads, page, stamp })
     }
 
     /// Looks for meetings in other apps for as long as the app runs.
@@ -151,6 +185,27 @@ fn show_notice(tauri: &AppHandle) -> tauri::Result<()> {
     window.show()
 }
 
+/// Where the page of a meeting on Artifact Share stands.
+#[derive(Serialize)]
+struct Upload {
+    /// The user lets the meeting go there.
+    on: bool,
+    page: Page,
+    /// `Library::stamp` of the texts on this PC.
+    stamp: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Page {
+    None,
+    /// The texts on this PC changed since.
+    Old,
+    Current,
+    /// The user deleted it there or gave it away.
+    Gone,
+}
+
 #[derive(Serialize)]
 struct MeetingView {
     #[serde(flatten)]
@@ -160,6 +215,8 @@ struct MeetingView {
     failure: Option<String>,
     /// The transcript is being made anew, and the previous one can be taken back.
     has_previous: bool,
+    /// Not there when the files could not be read.
+    upload: Option<Upload>,
 }
 
 #[derive(Serialize)]
@@ -188,6 +245,8 @@ struct Setup {
     update_ready: bool,
     /// The app may save transcripts to Artifact Share.
     signed_in: bool,
+    /// Meetings get pages on Artifact Share by themselves.
+    has_pages: bool,
 }
 
 type Answer<T> = Result<T, String>;
@@ -206,6 +265,7 @@ fn meetings(app: State<Arc<App>>) -> Answer<Vec<MeetingView>> {
         },
         failure: app.finisher.failure(meeting.id),
         has_previous: app.library.recording(meeting.id).has_previous_transcript(),
+        upload: app.upload(meeting.id).inspect_err(|error| eprintln!("{error:#}")).ok(),
         meeting,
     };
     Ok(meetings.into_iter().map(view).collect())
@@ -218,6 +278,7 @@ fn setup(app: State<Arc<App>>) -> Setup {
         mic_heard: app.mic_heard.exists(),
         update_ready: app.updates.is_ready() && app.finisher.is_idle() && app.desk.is_idle(),
         signed_in: app.share.is_signed_in(),
+        has_pages: app.share.has_pages(),
     }
 }
 
@@ -302,7 +363,7 @@ fn save_notes(app: State<Arc<App>>, id: MeetingId, notes: Notes) -> Answer<()> {
 fn detail(app: State<Arc<App>>, id: MeetingId) -> Answer<Detail> {
     let folder = app.library.recording(id);
     let is_shared =
-        |text| artifact_share::shared_url(&app.library.shared_path(id, text)).map(|url| url.is_some());
+        |text| artifact_share::shared(&app.library.shared_path(id, text)).map(|shared| shared.is_some());
     Ok(Detail {
         notes: app.library.notes(id).map_err(text)?,
         segments: app.library.segments(id).map_err(text)?,
@@ -351,7 +412,9 @@ fn finish_sign_in(app: State<Arc<App>>) -> Answer<()> {
     let sign_in = app.sign_in.lock().unwrap().clone().ok_or("no sign-in has started")?;
     let turn = app.sign_ins.load(Ordering::Relaxed);
     let cancelled = || app.sign_ins.load(Ordering::Relaxed) != turn;
-    app.share.finish_sign_in(&sign_in, &computer_name(), cancelled).map_err(text)
+    app.share.finish_sign_in(&sign_in, &computer_name(), cancelled).map_err(text)?;
+    app.look_for_pages();
+    Ok(())
 }
 
 #[tauri::command]
@@ -370,10 +433,35 @@ fn save_shared(app: State<Arc<App>>, id: MeetingId, text: SharedText, markdown: 
     Ok(shared.map_err(self::text)?.url)
 }
 
+/// Brings the page of a meeting on Artifact Share up to date.
+#[tauri::command(async)]
+fn save_page(
+    app: State<Arc<App>>,
+    id: MeetingId,
+    markdown: String,
+    meeting: Value,
+    stamp: String,
+    again: bool,
+) -> Answer<()> {
+    let record = app.library.shared_path(id, SharedText::Minutes);
+    let page = PageContent { markdown: &markdown, meeting: &meeting, stamp: &stamp };
+    app.share.save_page(&record, &page, again).map_err(text)
+}
+
+#[tauri::command(async)]
+fn page_stamp(app: State<Arc<App>>, id: MeetingId) -> Answer<String> {
+    app.library.stamp(id).map_err(text)
+}
+
+/// Without minutes, the page of a meeting opens at its transcript.
 #[tauri::command(async)]
 fn open_shared(app: State<Arc<App>>, id: MeetingId, text: SharedText) -> Answer<()> {
-    let url = artifact_share::shared_url(&app.library.shared_path(id, text)).map_err(self::text)?;
-    open(&url.ok_or("the text was not saved")?)
+    let shared = artifact_share::shared(&app.library.shared_path(id, text)).map_err(self::text)?;
+    let mut url = shared.ok_or("the text was not saved")?.url;
+    if matches!(text, SharedText::Minutes) && app.library.minutes(id).map_err(self::text)?.is_none() {
+        url += "?panel=transcript";
+    }
+    open(&url)
 }
 
 /// The assistants on this PC that the user is signed in to.
@@ -486,6 +574,8 @@ fn main() {
             finish_sign_in,
             cancel_sign_in,
             save_shared,
+            save_page,
+            page_stamp,
             open_shared,
             assistants,
             minutes,
@@ -539,6 +629,8 @@ fn main() {
                 let (updater, tauri) = (app.clone(), tauri.handle().clone());
                 std::thread::spawn(move || updater.updates.run(&tauri));
             }
+            let asker = app.clone();
+            std::thread::spawn(move || asker.watch_pages());
             let (watcher, handle) = (app.clone(), tauri.handle().clone());
             std::thread::spawn(move || watcher.watch_calls(&handle));
             std::thread::spawn(move || app.finisher.run(&app.library, &app.speech, &app.models));

@@ -7,8 +7,10 @@ import { Button, CopyButton, ErrorNote } from './parts'
 import { SetupSteps } from './setup-steps'
 import { UpdateNotice } from './update-notice'
 
-const CONSENT_REQUEST =
-  'この会議を録音して、文字起こしを作らせてください。音声は私の PC の中だけに保存します。差し支えがあればお知らせください。'
+const consentRequest = (hasPages: boolean) =>
+  `この会議を録音して、文字起こしを作らせてください。音声は私の PC の中だけに保存します。${
+    hasPages ? '文字起こしは、私だけが見られる Web ページに置きます。' : ''
+  }差し支えがあればお知らせください。`
 
 export function NewMeetingScreen({ setup, error, onStarted, onTried }: {
   setup: Setup | undefined
@@ -46,7 +48,7 @@ export function NewMeetingScreen({ setup, error, onStarted, onTried }: {
             <MicrophoneIcon weight="fill" />
             {starting ? '準備しています' : '録音を始める'}
           </Button>
-          <ConsentButton size="large" />
+          <ConsentButton size="large" hasPages={setup?.has_pages ?? false} />
         </div>
         <p className="facts">
           このアプリを開いておくと、Zoom、Teams、ブラウザの会議が始まったときに、録音するかを聞きます。会議が終わると、録音は自動で止まります
@@ -61,6 +63,6 @@ export function NewMeetingScreen({ setup, error, onStarted, onTried }: {
   )
 }
 
-export function ConsentButton({ size }: { size?: 'large' }) {
-  return <CopyButton look="ghost" size={size} label="同意のお願いをコピー" text={() => CONSENT_REQUEST} />
+export function ConsentButton({ size, hasPages }: { size?: 'large'; hasPages: boolean }) {
+  return <CopyButton look="ghost" size={size} label="同意のお願いをコピー" text={() => consentRequest(hasPages)} />
 }

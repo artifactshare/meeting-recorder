@@ -5,7 +5,6 @@ import {
   type Assistant,
   type Minutes,
   type MinutesView,
-  type SharedText,
   type Todo,
   askAssistant,
   cancelSignIn,
@@ -100,7 +99,7 @@ type Sharing =
   | { step: 'signing-in'; code: string }
 
 /** Saves texts to Artifact Share. The first time, the user has to agree in the browser. */
-export function useSharing(id: number, signedIn: boolean) {
+export function useSharing(signedIn: boolean) {
   const [state, setState] = useState<Sharing>({ step: 'idle' })
   // Goes up when a try is given up, so that its late answers change nothing.
   const turn = useRef(0)
@@ -112,8 +111,8 @@ export function useSharing(id: number, signedIn: boolean) {
     [],
   )
 
-  /** Answers the address, or nothing if it did not work or was given up. */
-  const share = async (text: SharedText, markdown: string): Promise<string | undefined> => {
+  /** Answers what `save` does, or nothing if it did not work or was given up. */
+  const share = async <T,>(save: () => Promise<T>): Promise<T | undefined> => {
     const mine = ++turn.current
     const givenUp = () => turn.current !== mine
     if (!signedIn) {
@@ -132,10 +131,10 @@ export function useSharing(id: number, signedIn: boolean) {
     }
     setState({ step: 'saving' })
     try {
-      const url = await saveShared(id, text, markdown)
+      const saved = await save()
       if (givenUp()) return
       setState({ step: 'idle' })
-      return url
+      return saved
     } catch (e) {
       console.error(e)
       if (!givenUp()) setState({ step: 'save-failed' })
@@ -200,27 +199,29 @@ function sharingLabel({ state }: SharingWork, label: string): string {
 }
 
 /** Saves the minutes to Artifact Share and opens them there. */
-export function SaveButton({ id, sharing, document, shared, onShared }: {
+export function SaveButton({ id, sharing, look, label, save, onSaved }: {
   id: number
   sharing: SharingWork
-  document: () => string
-  shared: boolean
-  onShared: () => void
+  look: 'plain' | 'primary'
+  label: string
+  save: () => Promise<unknown>
+  onSaved: () => void
 }) {
   const open = async () => {
-    if (!(await sharing.share('minutes', document()))) return
-    onShared()
+    if (!(await sharing.share(save))) return
+    onSaved()
     await openShared(id, 'minutes').catch(console.error)
   }
   return (
-    <Button look="primary" onClick={open} disabled={isBusy(sharing)}>
-      <span aria-live="polite">{sharingLabel(sharing, shared ? 'Artifact Share で開く' : 'Artifact Share に保存')}</span>
+    <Button look={look} onClick={open} disabled={isBusy(sharing)}>
+      <span aria-live="polite">{sharingLabel(sharing, label)}</span>
     </Button>
   )
 }
 
 /** Stands where the minutes will be. */
-export function MinutesMaker({ title, minutes, sharing, source, onAsked }: {
+export function MinutesMaker({ id, title, minutes, sharing, source, onAsked }: {
+  id: number
   title: string
   minutes: ReturnType<typeof useMinutes>
   sharing: SharingWork
@@ -237,7 +238,7 @@ export function MinutesMaker({ title, minutes, sharing, source, onAsked }: {
   const askInBrowser = async (assistant: Assistant) => {
     if (!source) return
     const { transcript, carried } = source()
-    const url = await sharing.share('transcript', transcript)
+    const url = await sharing.share(() => saveShared(id, 'transcript', transcript))
     if (!url) return
     const prompt = minutesRequest(title, url, carried)
     const opened = await askAssistant(assistant, prompt).then(
@@ -285,9 +286,11 @@ export function MinutesMaker({ title, minutes, sharing, source, onAsked }: {
 }
 
 /** Below finished minutes. */
-export function MinutesRedo({ minutes, source }: {
+export function MinutesRedo({ minutes, source, uploads }: {
   minutes: ReturnType<typeof useMinutes>
   source: (() => Source) | undefined
+  /** The minutes go to Artifact Share by themselves. */
+  uploads: boolean
 }) {
   const assistants = useAssistants()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -304,7 +307,9 @@ export function MinutesRedo({ minutes, source }: {
     <footer className="minutes-redo">
       {work?.state === 'failed' && <WriteError assistant={work.assistant} />}
       <p className="facts">
-        Artifact Share には、自分だけが見られるファイルとして保存します。共有する相手は、そこで選びます
+        {uploads
+          ? '直した内容は、Artifact Share のページにも自動で保存します。共有する相手は、そこで選びます'
+          : 'Artifact Share には、自分だけが見られるファイルとして保存します。共有する相手は、そこで選びます'}
       </p>
       <div className="actions">
         {assistants?.map((assistant) => (

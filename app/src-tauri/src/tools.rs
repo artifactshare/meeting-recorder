@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use meeting_recorder::folder::Status;
 
-use meeting_recorder::library::{Library, MeetingId};
+use meeting_recorder::library::{Library, MeetingId, Notes};
 
 /// Where the programs that read speech and tell voices apart are, and their models.
 pub struct Speech {
@@ -22,7 +22,7 @@ pub struct Speech {
 /// library of its own, so that the trial never shows up as a meeting.
 pub fn try_recording(trials: &Library) -> Result<bool> {
     const PATIENCE: Duration = Duration::from_secs(30);
-    let id = record(trials, Some(PATIENCE))?;
+    let id = record(trials, &Notes::default(), Some(PATIENCE))?;
     let folder = trials.recording(id);
     let mut heard = false;
     while !heard {
@@ -41,9 +41,10 @@ pub fn try_recording(trials: &Library) -> Result<bool> {
 }
 
 /// Starts a recording and returns once audio reaches the disk. It ends after `limit`, if any, even
-/// without the app.
-pub fn record(library: &Library, limit: Option<Duration>) -> Result<MeetingId> {
+/// without the app. The meeting begins with `notes`.
+pub fn record(library: &Library, notes: &Notes, limit: Option<Duration>) -> Result<MeetingId> {
     let id = library.create()?;
+    library.save_notes(id, notes)?;
     // Not a pipe: the recorder may outlive the app, and writing to a closed pipe would end it.
     let log = library.path(id).join("recorder.log");
     let mut command = tool()?;

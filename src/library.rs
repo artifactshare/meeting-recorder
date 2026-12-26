@@ -37,6 +37,10 @@ pub struct Notes {
     /// The meeting that this one continues.
     #[serde(default)]
     pub follows: Option<MeetingId>,
+    /// The meeting goes to its page on Artifact Share. No meeting from before that existed does so by
+    /// itself.
+    #[serde(default)]
+    pub uploads: bool,
 }
 
 /// What the assistant answers. The app draws it, and makes the text for Artifact Share from it.
@@ -223,6 +227,17 @@ impl Library {
         })
     }
 
+    /// Changes with every text that the page on Artifact Share is made from.
+    pub fn stamp(&self, id: MeetingId) -> Result<String> {
+        let changed = |path: PathBuf| match std::fs::metadata(path) {
+            Ok(file) => Ok(file.modified()?.duration_since(UNIX_EPOCH)?.as_nanos()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(anyhow::Error::from(error)),
+        };
+        let transcript = changed(self.recording(id).transcript_path())?;
+        Ok(format!("{transcript}-{}-{}", changed(self.notes_path(id))?, changed(self.minutes_path(id))?))
+    }
+
     fn notes_path(&self, id: MeetingId) -> PathBuf {
         self.path(id).join("notes.json")
     }
@@ -280,6 +295,28 @@ mod tests {
         minutes.edited = true;
         library.save_minutes(id, &minutes).unwrap();
         assert_eq!(library.minutes(id).unwrap(), Some(minutes));
+    }
+
+    #[test]
+    fn every_change_of_a_text_changes_the_stamp() {
+        let Temp(library) = &Temp::new("stamp");
+        let id = library.create().unwrap();
+        let empty = library.stamp(id).unwrap();
+        library.save_notes(id, &Notes::default()).unwrap();
+        let noted = library.stamp(id).unwrap();
+        std::fs::write(library.minutes_path(id), "{}").unwrap();
+        let written = library.stamp(id).unwrap();
+        assert!(empty != noted && noted != written, "{empty} {noted} {written}");
+        assert_eq!(library.stamp(id).unwrap(), written);
+    }
+
+    #[test]
+    fn notes_from_before_the_pages_stay_on_this_pc() {
+        let Temp(library) = &Temp::new("uploads");
+        let id = library.create().unwrap();
+        assert!(!library.notes(id).unwrap().uploads);
+        std::fs::write(library.path(id).join("notes.json"), r#"{"title":"定例","memo":""}"#).unwrap();
+        assert!(!library.notes(id).unwrap().uploads);
     }
 
     #[test]

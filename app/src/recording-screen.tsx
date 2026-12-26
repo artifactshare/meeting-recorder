@@ -5,6 +5,7 @@ import { type Meeting, type Status, stopMeeting } from './api'
 import { FollowField, OpenTodos, useFollowed } from './follow'
 import { clock, startedAt } from './format'
 import { ConsentButton } from './new-meeting-screen'
+import { UploadField } from './pages'
 import { Button, ErrorNote, MemoField, TitleField, useNotes } from './parts'
 
 type Recording = Extract<Status, { state: 'recording' }>
@@ -12,10 +13,11 @@ type Recording = Extract<Status, { state: 'recording' }>
 /** A working microphone always picks up some noise, so this long without any means a problem. */
 const SILENT_MIC_MS = 10_000
 
-export function RecordingScreen({ meeting, meetings, status }: {
+export function RecordingScreen({ meeting, meetings, status, hasPages }: {
   meeting: Meeting
   meetings: Meeting[]
   status: Recording
+  hasPages: boolean
 }) {
   const { notes, change, error } = useNotes(meeting.id)
   const followed = useFollowed(notes)
@@ -42,9 +44,10 @@ export function RecordingScreen({ meeting, meetings, status }: {
           <TitleField notes={notes} meeting={meeting} onChange={(title) => change({ title })} />
           <div className="recording-facts">
             <p className="facts">{startedAt(meeting.id)} から</p>
-            <ConsentButton />
+            <ConsentButton hasPages={hasPages && notes?.uploads === true} />
           </div>
           <FollowField meeting={meeting} meetings={meetings} notes={notes} onChange={change} />
+          {hasPages && <UploadField upload={meeting.upload} notes={notes} onChange={change} />}
           <OpenTodos todos={followed?.todos ?? []} />
           <MemoField notes={notes} onChange={(memo) => change({ memo })} error={error} />
         </div>
