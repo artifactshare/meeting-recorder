@@ -32,7 +32,7 @@ use crate::model::{ModelState, Models};
 use crate::skill::Skill;
 use crate::tools::Speech;
 use crate::updates::Updates;
-use meeting_recorder::library::{Library, Meeting, MeetingId, Minutes, Notes, SharedText};
+use meeting_recorder::library::{Library, Meeting, MeetingId, Minutes, Notes, SharedText, Todo};
 
 struct App {
     library: Library,
@@ -359,8 +359,14 @@ fn assistants() -> Vec<Assistant> {
 }
 
 #[tauri::command(async)]
-fn write_minutes(app: State<Arc<App>>, id: MeetingId, assistant: Assistant, request: String) {
-    app.desk.start(id, assistant, request, app.library.minutes_path(id));
+fn write_minutes(
+    app: State<Arc<App>>,
+    id: MeetingId,
+    assistant: Assistant,
+    request: String,
+    carried: Vec<Todo>,
+) {
+    app.desk.start(id, assistant, request, carried, app.library.minutes_path(id));
 }
 
 #[tauri::command(async)]
@@ -373,6 +379,11 @@ fn minutes(app: State<Arc<App>>, id: MeetingId) -> Answer<MinutesView> {
     // In this order, so that minutes that are finished in between are not missed.
     let work = app.desk.work(id);
     Ok(MinutesView { work, minutes: app.library.minutes(id).map_err(text)? })
+}
+
+#[tauri::command(async)]
+fn open_todos(app: State<Arc<App>>, id: MeetingId) -> Answer<Vec<Todo>> {
+    app.library.open_todos(id).map_err(text)
 }
 
 /// Keeps what the user changed in the minutes.
@@ -449,6 +460,7 @@ fn main() {
             minutes,
             write_minutes,
             save_minutes,
+            open_todos,
             stop_minutes,
             ask_assistant,
             agent_skill,

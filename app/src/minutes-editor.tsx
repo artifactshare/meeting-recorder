@@ -2,7 +2,7 @@ import { CheckIcon, PlusIcon, XIcon } from '@phosphor-icons/react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import type { Minutes } from './api'
-import { confirmed, dueChoices, needsCheck, secondsAt } from './format'
+import { confirmed, dueChoices, needsCheck, secondsAt, sinceText } from './format'
 import { PlayFrom } from './minutes'
 import { Button } from './parts'
 import { isComposing, Pick, UNKNOWN } from './pick'
@@ -75,7 +75,7 @@ export function MinutesEditor({ minutes, people, locked, onChange, onPlay }: {
   const addTodo = (i: number) =>
     go(`todo-${i}`, (m) => ({
       ...m,
-      todos: inserted(m.todos, i, { what: '', who: UNKNOWN, due: UNKNOWN, at: null }),
+      todos: inserted(m.todos, i, { what: '', who: UNKNOWN, due: UNKNOWN, at: null, done: false, since: null }),
     }))
   const dropTodo = (m: Minutes, i: number) => ({ ...m, todos: without(m.todos, i) })
 
@@ -165,9 +165,18 @@ export function MinutesEditor({ minutes, people, locked, onChange, onPlay }: {
             {minutes.todos.map((todo, i) => {
               const flagged = [todo.what, todo.who, todo.due].some(needsCheck)
               return (
-                <tr key={i} data-check={flagged || undefined}>
+                <tr key={i} data-check={flagged || undefined} className={todo.done ? 'done' : undefined}>
                   <td>
-                    <Text
+                    <div className="todo">
+                      <input
+                        type="checkbox"
+                        aria-label={`やること ${i + 1} は済んだ`}
+                        title="済んだ"
+                        checked={todo.done}
+                        disabled={locked}
+                        onChange={(e) => setTodo(i, { done: e.target.checked })}
+                      />
+                      <Text
                       field={`todo-${i}`}
                       label={`やること ${i + 1}`}
                       value={todo.what}
@@ -176,7 +185,9 @@ export function MinutesEditor({ minutes, people, locked, onChange, onPlay }: {
                       onChange={(what) => setTodo(i, { what })}
                       onEnter={() => addTodo(i + 1)}
                       onEmpty={() => go(`todo-${Math.max(0, i - 1)}`, (m) => dropTodo(m, i))}
-                    />
+                      />
+                    </div>
+                    {todo.since !== null && <p className="facts since">{sinceText(todo.since)}</p>}
                   </td>
                   <td>
                     <Pick label="担当" value={todo.who} choices={who} disabled={locked} onChange={(v) => setTodo(i, { who: v })} />

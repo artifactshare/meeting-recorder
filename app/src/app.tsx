@@ -44,7 +44,7 @@ export function App() {
 
   // A recording takes the screen, also after the app was restarted in the middle of it.
   if (recording?.status.state === 'recording') {
-    return <RecordingScreen key={recording.id} meeting={recording} status={recording.status} />
+    return <RecordingScreen key={recording.id} meeting={recording} meetings={meetings ?? []} status={recording.status} />
   }
   const meeting = meetings?.find((m) => m.id === openId)
   return (
@@ -56,6 +56,7 @@ export function App() {
         <ReviewScreen
           key={meeting.id}
           meeting={meeting}
+          meetings={meetings ?? []}
           signedIn={setup?.signed_in ?? false}
           onDeleted={leave}
           onRedone={refresh}

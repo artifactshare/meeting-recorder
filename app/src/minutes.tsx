@@ -6,6 +6,7 @@ import {
   type Minutes,
   type MinutesView,
   type SharedText,
+  type Todo,
   askAssistant,
   cancelSignIn,
   finishSignIn,
@@ -24,6 +25,8 @@ import { Button, CopyButton, ErrorNote, useAutosave } from './parts'
 const NAMES: Record<Assistant, string> = { claude: 'Claude', chatgpt: 'ChatGPT' }
 const POLL_MS = 1000
 
+/** What an AI writes the minutes from. */
+export type Source = { transcript: string; carried: Todo[] }
 /** What was handed to an AI in the browser. */
 export type Request = { assistant: Assistant; prompt: string; opened: boolean }
 
@@ -86,8 +89,8 @@ export function useMinutes(id: number) {
     failed,
     unsaved: error !== undefined,
     change,
-    write: (assistant: Assistant, transcript: string) =>
-      act(() => writeMinutes(id, assistant, writingRequest(transcript))),
+    write: (assistant: Assistant, { transcript, carried }: Source) =>
+      act(() => writeMinutes(id, assistant, writingRequest(transcript, carried), carried)),
     stop: () => act(() => stopMinutes(id)),
   }
 }
@@ -217,12 +220,12 @@ export function SaveButton({ id, sharing, document, shared, onShared }: {
 }
 
 /** Stands where the minutes will be. */
-export function MinutesMaker({ title, minutes, sharing, transcript, onAsked }: {
+export function MinutesMaker({ title, minutes, sharing, source, onAsked }: {
   title: string
   minutes: ReturnType<typeof useMinutes>
   sharing: SharingWork
   /** Not there until the transcript is loaded, or if nobody spoke. */
-  transcript: (() => string) | undefined
+  source: (() => Source) | undefined
   onAsked: (request: Request) => void
 }) {
   const assistants = useAssistants()
@@ -232,10 +235,11 @@ export function MinutesMaker({ title, minutes, sharing, transcript, onAsked }: {
   if (work?.state === 'writing') return <Writing assistant={work.assistant} onStop={minutes.stop} />
 
   const askInBrowser = async (assistant: Assistant) => {
-    if (!transcript) return
-    const url = await sharing.share('transcript', transcript())
+    if (!source) return
+    const { transcript, carried } = source()
+    const url = await sharing.share('transcript', transcript)
     if (!url) return
-    const prompt = minutesRequest(title, url)
+    const prompt = minutesRequest(title, url, carried)
     const opened = await askAssistant(assistant, prompt).then(
       () => true,
       () => false,
@@ -245,7 +249,7 @@ export function MinutesMaker({ title, minutes, sharing, transcript, onAsked }: {
   const inBrowser = wantsBrowser || assistants.length === 0
   const choices: Assistant[] = inBrowser ? ['claude', 'chatgpt'] : assistants
   const ask = (assistant: Assistant) =>
-    inBrowser ? askInBrowser(assistant) : transcript && minutes.write(assistant, transcript())
+    inBrowser ? askInBrowser(assistant) : source && minutes.write(assistant, source())
   const label = (assistant: Assistant) => `${NAMES[assistant]} ${inBrowser ? 'に頼む' : 'で作る'}`
 
   return (
@@ -265,7 +269,7 @@ export function MinutesMaker({ title, minutes, sharing, transcript, onAsked }: {
             key={assistant}
             look={i === 0 ? 'primary' : 'plain'}
             onClick={() => ask(assistant)}
-            disabled={!transcript || isBusy(sharing)}
+            disabled={!source || isBusy(sharing)}
           >
             {i === 0 ? sharingLabel(sharing, label(assistant)) : label(assistant)}
           </Button>
@@ -281,16 +285,16 @@ export function MinutesMaker({ title, minutes, sharing, transcript, onAsked }: {
 }
 
 /** Below finished minutes. */
-export function MinutesRedo({ minutes, transcript }: {
+export function MinutesRedo({ minutes, source }: {
   minutes: ReturnType<typeof useMinutes>
-  transcript: (() => string) | undefined
+  source: (() => Source) | undefined
 }) {
   const assistants = useAssistants()
   const dialog = useRef<HTMLDialogElement>(null)
   const [asked, setAsked] = useState<Assistant>()
   const work = minutes.view?.work
   if (work?.state === 'writing') return <Writing assistant={work.assistant} onStop={minutes.stop} />
-  const redo = (assistant: Assistant) => transcript && minutes.write(assistant, transcript())
+  const redo = (assistant: Assistant) => source && minutes.write(assistant, source())
   const ask = (assistant: Assistant) => {
     if (!minutes.view?.minutes?.edited) return redo(assistant)
     setAsked(assistant)
@@ -307,7 +311,7 @@ export function MinutesRedo({ minutes, transcript }: {
           <Button
             key={assistant}
             onClick={() => ask(assistant)}
-            disabled={!transcript}
+            disabled={!source}
           >
             {NAMES[assistant]} で作り直す
           </Button>
