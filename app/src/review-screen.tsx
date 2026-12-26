@@ -1,7 +1,8 @@
 import { ArrowClockwiseIcon, LockSimpleIcon, PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react'
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
-import { type Detail, type Meeting, type SharedText, deleteMeeting, loadDetail, openShared, redoTranscript } from './api'
+import { type Detail, type Meeting, type Notes, type SharedText, deleteMeeting, loadDetail, openShared, openTodos, redoTranscript } from './api'
+import { FollowField, useFollowed } from './follow'
 import { clock, duration, markdown, minutesMarkdown, namer, plainText, startedAt, titleOf, voicesIn } from './format'
 import {
   AskedScreen,
@@ -20,13 +21,15 @@ import { Button, CopyButton, ErrorNote, MemoField, TitleField, useNotes } from '
 const TABS = { minutes: '議事録', transcript: '文字起こし', memo: 'メモ' }
 type Tab = keyof typeof TABS
 
-export function ReviewScreen({ meeting, signedIn, onDeleted, onRedone }: {
+export function ReviewScreen({ meeting, meetings, signedIn, onDeleted, onRedone }: {
   meeting: Meeting
+  meetings: Meeting[]
   signedIn: boolean
   onDeleted: () => void
   onRedone: () => Promise<void>
 }) {
   const { notes, change, error } = useNotes(meeting.id)
+  const followed = useFollowed(notes)
   const [detail, setDetail] = useState<Detail>()
   const [failed, setFailed] = useState(false)
   const [request, setRequest] = useState<Request>()
@@ -59,7 +62,17 @@ export function ReviewScreen({ meeting, signedIn, onDeleted, onRedone }: {
   }
   const written = minutes.view?.minutes ?? undefined
   const document = written && (() => minutesMarkdown(meeting, title, written))
-  const transcript = notes && segments.length > 0 ? () => markdown(meeting, title, segments, notes) : undefined
+  const source =
+    notes && followed && segments.length > 0
+      ? () => ({ transcript: markdown(meeting, title, segments, notes, followed.todos), carried: followed.todos })
+      : undefined
+  const follow = async (part: Pick<Notes, 'follows' | 'title'>) => {
+    change(part)
+    if (!written) return
+    // The minutes are there already, so the to-dos of the other meeting change places in them.
+    const carried = part.follows ? await openTodos(part.follows).catch(() => []) : []
+    minutes.change((m) => ({ ...m, todos: [...carried, ...m.todos.filter((todo) => todo.since === null)] }))
+  }
   if (request) return <AskedScreen request={request} onBack={() => setRequest(undefined)} />
 
   return (
@@ -104,6 +117,7 @@ export function ReviewScreen({ meeting, signedIn, onDeleted, onRedone }: {
             {startedAt(meeting.id)}
             {meeting.seconds !== null && `、${duration(meeting.seconds)}`}
           </p>
+          <FollowField meeting={meeting} meetings={meetings} notes={notes} onChange={follow} />
           <div className="tabs" role="group" aria-label="表示する内容">
             {(Object.keys(TABS) as Tab[]).map((name) => (
               <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
@@ -121,16 +135,16 @@ export function ReviewScreen({ meeting, signedIn, onDeleted, onRedone }: {
               )}
               <MinutesEditor
                 minutes={written}
-                people={['自分', ...voices.map((voice, i) => notes?.speakers[i]?.trim() || voice)]}
+                people={['自分', ...voices.map((voice, i) => notes?.speakers[i]?.trim() || voice), ...(followed?.speakers ?? [])]}
                 locked={minutes.view?.work.state === 'writing'}
                 onChange={minutes.change}
                 onPlay={player.playFrom}
               />
-              <MinutesRedo minutes={minutes} transcript={transcript} />
+              <MinutesRedo minutes={minutes} source={source} />
             </>
           )}
           {tab === 'minutes' && !written && segments.length > 0 && (
-            <MinutesMaker title={title} minutes={minutes} sharing={sharing} transcript={transcript} onAsked={asked} />
+            <MinutesMaker title={title} minutes={minutes} sharing={sharing} source={source} onAsked={asked} />
           )}
           {tab !== 'memo' && !written && detail && segments.length === 0 && (
             <p className="lead">話し声は見つかりませんでした。</p>

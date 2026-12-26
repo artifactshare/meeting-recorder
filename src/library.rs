@@ -34,6 +34,9 @@ pub struct Notes {
     /// The names of the voices in the system audio, by their number. Empty where there is none.
     #[serde(default)]
     pub speakers: Vec<String>,
+    /// The meeting that this one continues.
+    #[serde(default)]
+    pub follows: Option<MeetingId>,
 }
 
 /// What the assistant answers. The app draws it, and makes the text for Artifact Share from it.
@@ -62,6 +65,11 @@ pub struct Todo {
     pub who: String,
     pub due: String,
     pub at: Option<String>,
+    #[serde(default)]
+    pub done: bool,
+    /// The earlier meeting that it comes from, if it was carried over.
+    #[serde(default)]
+    pub since: Option<MeetingId>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -195,6 +203,14 @@ impl Library {
         write_whole(&self.minutes_path(id), &serde_json::to_vec_pretty(minutes)?)
     }
 
+    /// What a meeting that continues this one takes over. Empty if this one is gone or has no minutes.
+    pub fn open_todos(&self, id: MeetingId) -> Result<Vec<Todo>> {
+        let todos = self.minutes(id)?.map(|minutes| minutes.todos).unwrap_or_default();
+        // The time is one in the recording of the earlier meeting.
+        let carry = |todo: Todo| Todo { at: None, since: todo.since.or(Some(id)), ..todo };
+        Ok(todos.into_iter().filter(|todo| !todo.done).map(carry).collect())
+    }
+
     pub fn minutes_path(&self, id: MeetingId) -> PathBuf {
         self.path(id).join("minutes.json")
     }
@@ -264,6 +280,21 @@ mod tests {
         minutes.edited = true;
         library.save_minutes(id, &minutes).unwrap();
         assert_eq!(library.minutes(id).unwrap(), Some(minutes));
+    }
+
+    #[test]
+    fn open_todos_are_carried_from_meeting_to_meeting() {
+        let Temp(library) = &Temp::new("carry");
+        let id = library.create().unwrap();
+        assert!(library.open_todos(id).unwrap().is_empty());
+        let written = r#"{"overview":"","decisions":[],"topics":[],"todos":[
+            {"what":"送る","who":"自分","due":"未定","at":"00:10"},
+            {"what":"古い","who":"相手","due":"未定","at":null,"since":5},
+            {"what":"済んだ","who":"自分","due":"未定","at":null,"done":true}]}"#;
+        std::fs::write(library.minutes_path(id), written).unwrap();
+        let open = library.open_todos(id).unwrap();
+        let facts: Vec<_> = open.iter().map(|t| (t.what.as_str(), t.at.as_deref(), t.since)).collect();
+        assert_eq!(facts, [("送る", None, Some(id)), ("古い", None, Some(5))]);
     }
 
     #[test]

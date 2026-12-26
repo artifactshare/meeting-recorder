@@ -801,7 +801,7 @@ summary + pre {
   min-width: 5.5em;
 }
 .minutes-document :is(td, th):nth-child(3) {
-  min-width: 7em;
+  min-width: 128px;
 }
 .minutes-document th {
   color: var(--ink-faint);
@@ -825,9 +825,75 @@ summary + pre {
     grid-column: 1 / -1;
     padding: 0;
   }
+  .minutes-document td:nth-child(2) {
+    padding-left: 30px;
+  }
   .minutes-document td:last-child {
     width: auto;
   }
+}
+.todo {
+  display: flex;
+  gap: 14px;
+}
+.todo input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 10px 0 0;
+  accent-color: var(--accent);
+}
+.done :is(.grow textarea, .pick) {
+  color: var(--ink-faint);
+}
+.done .grow textarea {
+  text-decoration: line-through;
+}
+.minutes-document .since {
+  margin: -4px 0 6px 30px;
+}
+.follow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--ink-faint);
+  font-size: 13px;
+}
+.follow span {
+  flex: none;
+}
+.follow select {
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-control);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.open-todos {
+  margin: 24px 0 16px;
+}
+/* A long list must leave room for the memo. */
+.open-todos ul {
+  max-height: 35vh;
+  overflow-y: auto;
+}
+.open-todos h2 {
+  font-size: 14px;
+}
+.open-todos li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
 }
 .row {
   display: flex;

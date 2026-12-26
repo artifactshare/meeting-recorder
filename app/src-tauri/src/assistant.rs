@@ -17,7 +17,7 @@ use meeting_recorder::folder::write_whole;
 use serde::{Deserialize, Serialize};
 
 use crate::tools::hide_console;
-use meeting_recorder::library::{MeetingId, Minutes};
+use meeting_recorder::library::{MeetingId, Minutes, Todo};
 
 /// Long enough for a meeting of several hours.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
@@ -53,14 +53,23 @@ impl Desk {
     }
 
     /// Returns at once. The minutes appear in `file`, in place of older ones, once they are written.
-    pub fn start(self: &Arc<Self>, id: MeetingId, assistant: Assistant, request: String, file: PathBuf) {
+    /// They start with the `carried` to-dos of the meeting before.
+    pub fn start(
+        self: &Arc<Self>,
+        id: MeetingId,
+        assistant: Assistant,
+        request: String,
+        carried: Vec<Todo>,
+        file: PathBuf,
+    ) {
         let turn = self.enter(id, Work::Writing { assistant });
         let desk = self.clone();
         std::thread::spawn(move || {
             let given_up = || !desk.is_current(id, turn);
             let written = program(assistant)
                 .context("the assistant is not installed")
-                .and_then(|program| write(assistant, &program, &request, given_up));
+                .and_then(|program| write(assistant, &program, &request, given_up))
+                .and_then(|answer| parse(&answer, carried));
             let mut works = desk.works.lock().unwrap();
             if works.get(&id).is_none_or(|(current, _)| *current != turn) {
                 return;
@@ -121,12 +130,7 @@ fn is_signed_in(assistant: Assistant) -> bool {
     false
 }
 
-fn write(
-    assistant: Assistant,
-    program: &Path,
-    request: &str,
-    given_up: impl Fn() -> bool,
-) -> Result<Minutes> {
+fn write(assistant: Assistant, program: &Path, request: &str, given_up: impl Fn() -> bool) -> Result<String> {
     let folder = Scratch::new()?;
     let mut command = command(program);
     match assistant {
@@ -165,14 +169,28 @@ fn write(
     if !status.success() {
         bail!("the assistant failed with {status}: {} {}", complaint.join().unwrap()?.trim(), answer.trim());
     }
-    parse(&answer)
+    Ok(answer)
 }
 
 /// Assistants like to put a sentence or a code fence around the JSON.
-fn parse(answer: &str) -> Result<Minutes> {
+///
+/// The assistant only tells which of the `carried` to-dos are finished, by their numbers from 1, so it
+/// cannot lose or change one.
+fn parse(answer: &str, carried: Vec<Todo>) -> Result<Minutes> {
+    #[derive(Deserialize)]
+    struct Answer {
+        #[serde(flatten)]
+        minutes: Minutes,
+        #[serde(default)]
+        finished: Vec<usize>,
+    }
     let json = answer.find('{').zip(answer.rfind('}')).and_then(|(start, end)| answer.get(start..=end));
     let json = json.with_context(|| format!("the answer has no minutes: {answer}"))?;
-    serde_json::from_str(json).with_context(|| format!("the answer is not in the right form: {json}"))
+    let Answer { mut minutes, finished } =
+        serde_json::from_str(json).with_context(|| format!("the answer is not in the right form: {json}"))?;
+    let checked = (1..).zip(carried).map(|(number, todo)| Todo { done: finished.contains(&number), ..todo });
+    minutes.todos = checked.chain(minutes.todos).collect();
+    Ok(minutes)
 }
 
 fn read_all(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<String>> {
@@ -308,7 +326,7 @@ mod tests {
 
     #[test]
     fn minutes_are_found_in_a_chatty_answer() {
-        let minutes = parse(&format!("できました。\n```json\n{ANSWER}\n```\n")).unwrap();
+        let minutes = parse(&format!("できました。\n```json\n{ANSWER}\n```\n"), vec![]).unwrap();
         assert_eq!(minutes.decisions[0].at.as_deref(), Some("00:13"));
         assert_eq!(minutes.todos[0].at, None);
         assert_eq!(minutes.topics[0].points, ["年内に返事"]);
@@ -316,9 +334,25 @@ mod tests {
 
     #[test]
     fn an_answer_without_minutes_is_an_error() {
-        assert!(parse("ログインしてください").is_err());
-        assert!(parse("} {").is_err());
-        assert!(parse(r#"{"overview":"半分だけ"}"#).is_err());
+        assert!(parse("ログインしてください", vec![]).is_err());
+        assert!(parse("} {", vec![]).is_err());
+        assert!(parse(r#"{"overview":"半分だけ"}"#, vec![]).is_err());
+    }
+
+    #[test]
+    fn carried_todos_come_first_and_only_their_state_changes() {
+        let todo = |what: &str| Todo {
+            what: what.into(),
+            who: "自分".into(),
+            due: "未定".into(),
+            at: None,
+            done: false,
+            since: Some(5),
+        };
+        let answer = ANSWER.replacen('{', r#"{"finished":[2,9],"#, 1);
+        let todos = parse(&answer, vec![todo("前の 1"), todo("前の 2")]).unwrap().todos;
+        let facts: Vec<_> = todos.iter().map(|t| (t.what.as_str(), t.done, t.since)).collect();
+        assert_eq!(facts, [("前の 1", false, Some(5)), ("前の 2", true, Some(5)), ("送る", false, None)]);
     }
 
     #[test]
@@ -355,8 +389,8 @@ mod tests {
             let request = "あ".repeat(200_000);
             let program = script(&folder, &format!("[ $(wc -c) = {} ] && echo '{ANSWER}'", request.len()));
             for assistant in [Assistant::Claude, Assistant::ChatGpt] {
-                let minutes = write(assistant, &program, &request, || false).unwrap();
-                assert_eq!(minutes.overview, "見積もりを送る");
+                let answer = write(assistant, &program, &request, || false).unwrap();
+                assert_eq!(answer.trim(), ANSWER);
             }
         }
 

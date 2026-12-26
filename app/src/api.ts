@@ -31,6 +31,8 @@ export type Notes = {
   memo: string
   /** The names of the voices in the system audio, by their number. Empty where there is none. */
   speakers: string[]
+  /** The meeting that this one continues. */
+  follows: number | null
 }
 
 export type Segment = {
@@ -47,11 +49,14 @@ export type Detail = { notes: Notes; segments: Segment[]; audio: [string, string
 export type Assistant = 'claude' | 'chatgpt'
 export type SharedText = 'transcript' | 'minutes'
 
+/** `since` is the earlier meeting that it comes from, if it was carried over. */
+export type Todo = { what: string; who: string; due: string; at: string | null; done: boolean; since: number | null }
+
 /** `at` is the time in the recording as the transcript writes it. */
 export type Minutes = {
   overview: string
   decisions: { text: string; at: string | null }[]
-  todos: { what: string; who: string; due: string; at: string | null }[]
+  todos: Todo[]
   topics: { title: string; points: string[]; at: string | null }[]
   /** The user changed what the assistant wrote. */
   edited: boolean
@@ -96,8 +101,10 @@ export const openShared = (id: number, text: SharedText) => invoke<void>('open_s
 export const loadAssistants = () => invoke<Assistant[]>('assistants')
 export const loadMinutes = (id: number) => invoke<MinutesView>('minutes', { id })
 /** Returns at once. The minutes show up in `loadMinutes`. */
-export const writeMinutes = (id: number, assistant: Assistant, request: string) =>
-  invoke<void>('write_minutes', { id, assistant, request })
+export const writeMinutes = (id: number, assistant: Assistant, request: string, carried: Todo[]) =>
+  invoke<void>('write_minutes', { id, assistant, request, carried })
+/** What a meeting that continues this one takes over. */
+export const openTodos = (id: number) => invoke<Todo[]>('open_todos', { id })
 export const saveMinutes = (id: number, minutes: Minutes) => invoke<void>('save_minutes', { id, minutes })
 export const stopMinutes = (id: number) => invoke<void>('stop_minutes', { id })
 

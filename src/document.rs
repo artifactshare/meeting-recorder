@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 
 use crate::folder::{Source, Status};
-use crate::library::{Library, Meeting, MeetingId, Minutes, Notes};
+use crate::library::{Library, Meeting, MeetingId, Minutes, Notes, Todo};
 use crate::transcript::Segment;
 
 #[derive(Serialize, Debug)]
@@ -153,7 +153,10 @@ impl Display for Minutes {
         }
         writeln!(out, "\n### やること")?;
         for todo in &self.todos {
-            writeln!(out, "- {}{}（担当: {}、期限: {}）", at(&todo.at), todo.what, todo.who, todo.due)?;
+            let carried = if todo.since.is_some() { "、前の会議から" } else { "" };
+            let done = if todo.done { "、済み" } else { "" };
+            let Todo { what, who, due, .. } = todo;
+            writeln!(out, "- {}{what}（担当: {who}、期限: {due}{carried}{done}）", at(&todo.at))?;
         }
         write!(out, "\n### 話したこと")?;
         for topic in &self.topics {
@@ -240,7 +243,7 @@ fn lines(segments: &[Segment], names: &[String]) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::{Decision, Todo, Topic};
+    use crate::library::{Decision, Topic};
 
     fn segment(source: Source, start: f64, speaker: Option<usize>) -> Segment {
         Segment { source, start, end: start + 1.0, speaker, text: "はい".into() }
@@ -309,7 +312,14 @@ mod tests {
         let minutes = Minutes {
             overview: "見積もりを送る。".into(),
             decisions: vec![Decision { text: "前回と同じ".into(), at: Some("12:31".into()) }],
-            todos: vec![Todo { what: "送る".into(), who: "自分".into(), due: "未定".into(), at: None }],
+            todos: vec![Todo {
+                what: "送る".into(),
+                who: "自分".into(),
+                due: "未定".into(),
+                at: None,
+                done: false,
+                since: None,
+            }],
             topics: vec![Topic { title: "A 社".into(), points: vec!["年内".into()], at: None }],
             edited: false,
         };

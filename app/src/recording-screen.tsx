@@ -2,6 +2,7 @@ import { RecordIcon, StopIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 
 import { type Meeting, type Status, stopMeeting } from './api'
+import { FollowField, OpenTodos, useFollowed } from './follow'
 import { clock, startedAt } from './format'
 import { ConsentButton } from './new-meeting-screen'
 import { Button, ErrorNote, MemoField, TitleField, useNotes } from './parts'
@@ -11,11 +12,13 @@ type Recording = Extract<Status, { state: 'recording' }>
 /** A working microphone always picks up some noise, so this long without any means a problem. */
 const SILENT_MIC_MS = 10_000
 
-export function RecordingScreen({ meeting, status }: {
+export function RecordingScreen({ meeting, meetings, status }: {
   meeting: Meeting
+  meetings: Meeting[]
   status: Recording
 }) {
   const { notes, change, error } = useNotes(meeting.id)
+  const followed = useFollowed(notes)
   const [stopping, setStopping] = useState(false)
   const [stopFailed, setStopFailed] = useState(false)
   const micIsSilent = useStaysTrue(status.mic_level === 0, SILENT_MIC_MS)
@@ -41,6 +44,8 @@ export function RecordingScreen({ meeting, status }: {
             <p className="facts">{startedAt(meeting.id)} から</p>
             <ConsentButton />
           </div>
+          <FollowField meeting={meeting} meetings={meetings} notes={notes} onChange={change} />
+          <OpenTodos todos={followed?.todos ?? []} />
           <MemoField notes={notes} onChange={(memo) => change({ memo })} error={error} />
         </div>
       </main>
