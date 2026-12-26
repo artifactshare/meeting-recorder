@@ -311,6 +311,7 @@ mod tests {
             decisions: vec![Decision { text: "前回と同じ".into(), at: Some("12:31".into()) }],
             todos: vec![Todo { what: "送る".into(), who: "自分".into(), due: "未定".into(), at: None }],
             topics: vec![Topic { title: "A 社".into(), points: vec!["年内".into()], at: None }],
+            edited: false,
         };
         assert_eq!(
             minutes.to_string(),

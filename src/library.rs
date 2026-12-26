@@ -43,6 +43,9 @@ pub struct Minutes {
     pub decisions: Vec<Decision>,
     pub todos: Vec<Todo>,
     pub topics: Vec<Topic>,
+    /// The user changed what the assistant wrote.
+    #[serde(default)]
+    pub edited: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -188,6 +191,10 @@ impl Library {
         }
     }
 
+    pub fn save_minutes(&self, id: MeetingId, minutes: &Minutes) -> Result<()> {
+        write_whole(&self.minutes_path(id), &serde_json::to_vec_pretty(minutes)?)
+    }
+
     pub fn minutes_path(&self, id: MeetingId) -> PathBuf {
         self.path(id).join("minutes.json")
     }
@@ -242,6 +249,21 @@ mod tests {
         let meetings = library.meetings().unwrap();
         assert_eq!(meetings.iter().map(|m| m.id).collect::<Vec<_>>(), [1000, 900]);
         assert_eq!(meetings[1].title, "定例");
+    }
+
+    #[test]
+    fn minutes_keep_what_the_user_changed() {
+        let Temp(library) = &Temp::new("minutes");
+        let id = library.create().unwrap();
+        // As written by an assistant, or by a version from before minutes could be changed.
+        let written = r#"{"overview":"見積もり","decisions":[],"todos":[],"topics":[]}"#;
+        std::fs::write(library.minutes_path(id), written).unwrap();
+        let mut minutes = library.minutes(id).unwrap().unwrap();
+        assert!(!minutes.edited);
+        minutes.overview = "展示会".into();
+        minutes.edited = true;
+        library.save_minutes(id, &minutes).unwrap();
+        assert_eq!(library.minutes(id).unwrap(), Some(minutes));
     }
 
     #[test]

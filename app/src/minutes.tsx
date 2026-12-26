@@ -12,13 +12,14 @@ import {
   loadAssistants,
   loadMinutes,
   openShared,
+  saveMinutes,
   saveShared,
   startSignIn,
   stopMinutes,
   writeMinutes,
 } from './api'
-import { clock, minutesRequest, secondsAt, writingRequest } from './format'
-import { Button, CopyButton, ErrorNote } from './parts'
+import { clock, minutesRequest, tidied, writingRequest } from './format'
+import { Button, CopyButton, ErrorNote, useAutosave } from './parts'
 
 const NAMES: Record<Assistant, string> = { claude: 'Claude', chatgpt: 'ChatGPT' }
 const POLL_MS = 1000
@@ -30,14 +31,21 @@ export type Request = { assistant: Assistant; prompt: string; opened: boolean }
 export function useMinutes(id: number) {
   const [view, setView] = useState<MinutesView>()
   const [failed, setFailed] = useState(false)
+  const { queue, flush, error } = useAutosave((minutes: Minutes) => saveMinutes(id, tidied(minutes)))
   // Goes up when the user acts, so that an answer from before that is dropped.
   const turn = useRef(0)
+  // Several changes can come before the next render.
+  const latest = useRef<MinutesView>(undefined)
+  const show = (next: MinutesView) => {
+    latest.current = next
+    setView(next)
+  }
   const load = async () => {
     const mine = turn.current
     try {
       const next = await loadMinutes(id)
       if (turn.current === mine) {
-        setView(next)
+        show(next)
         setFailed(false)
       }
     } catch (e) {
@@ -55,20 +63,32 @@ export function useMinutes(id: number) {
     }
   }, [id, writing])
 
-  const act = async (action: Promise<void>) => {
+  const act = async (action: () => Promise<void>) => {
     turn.current += 1
     try {
-      await action
+      await flush()
+      await action()
     } catch (e) {
       console.error(e)
     }
     await load()
   }
+  const change = (update: (minutes: Minutes) => Minutes) => {
+    const now = latest.current
+    if (!now?.minutes || now.work.state === 'writing') return
+    turn.current += 1
+    const minutes = { ...update(now.minutes), edited: true }
+    show({ ...now, minutes })
+    queue(minutes)
+  }
   return {
     view,
     failed,
-    write: (assistant: Assistant, transcript: string) => act(writeMinutes(id, assistant, writingRequest(transcript))),
-    stop: () => act(stopMinutes(id)),
+    unsaved: error !== undefined,
+    change,
+    write: (assistant: Assistant, transcript: string) =>
+      act(() => writeMinutes(id, assistant, writingRequest(transcript))),
+    stop: () => act(() => stopMinutes(id)),
   }
 }
 
@@ -266,8 +286,16 @@ export function MinutesRedo({ minutes, transcript }: {
   transcript: (() => string) | undefined
 }) {
   const assistants = useAssistants()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [asked, setAsked] = useState<Assistant>()
   const work = minutes.view?.work
   if (work?.state === 'writing') return <Writing assistant={work.assistant} onStop={minutes.stop} />
+  const redo = (assistant: Assistant) => transcript && minutes.write(assistant, transcript())
+  const ask = (assistant: Assistant) => {
+    if (!minutes.view?.minutes?.edited) return redo(assistant)
+    setAsked(assistant)
+    dialog.current?.showModal()
+  }
   return (
     <footer className="minutes-redo">
       {work?.state === 'failed' && <WriteError assistant={work.assistant} />}
@@ -278,13 +306,29 @@ export function MinutesRedo({ minutes, transcript }: {
         {assistants?.map((assistant) => (
           <Button
             key={assistant}
-            onClick={() => transcript && minutes.write(assistant, transcript())}
+            onClick={() => ask(assistant)}
             disabled={!transcript}
           >
             {NAMES[assistant]} で作り直す
           </Button>
         ))}
       </div>
+      <dialog ref={dialog} aria-labelledby="rewrite-title">
+        <h2 id="rewrite-title">議事録を作り直しますか？</h2>
+        <p>直した内容は消えて、{asked && NAMES[asked]} が書く新しい議事録に入れ替わります。元に戻せません。</p>
+        <div className="dialog-actions">
+          <Button onClick={() => dialog.current?.close()}>やめる</Button>
+          <Button
+            look="danger"
+            onClick={() => {
+              dialog.current?.close()
+              if (asked) redo(asked)
+            }}
+          >
+            作り直す
+          </Button>
+        </div>
+      </dialog>
     </footer>
   )
 }
@@ -307,69 +351,6 @@ function WriteError({ assistant }: { assistant: Assistant }) {
     <ErrorNote>
       {name} で議事録を作れませんでした。{name} にログインしているか、使える量が残っているかを確かめてください
     </ErrorNote>
-  )
-}
-
-export function MinutesDocument({ minutes, onPlay }: { minutes: Minutes; onPlay: (seconds: number) => void }) {
-  const time = (at: string | null) => {
-    const seconds = at ? secondsAt(at) : undefined
-    return seconds === undefined ? null : <PlayFrom seconds={seconds} onPlay={onPlay} />
-  }
-  return (
-    <div className="minutes-document">
-      <p>{minutes.overview}</p>
-      <h2>決まったこと</h2>
-      {minutes.decisions.length === 0 && <p className="facts">ありません</p>}
-      <ul>
-        {minutes.decisions.map((decision, i) => (
-          <li key={i}>
-            <span>{decision.text}</span>
-            {time(decision.at)}
-          </li>
-        ))}
-      </ul>
-      <h2>やること</h2>
-      {minutes.todos.length === 0 ? (
-        <p className="facts">ありません</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">やること</th>
-              <th scope="col">担当</th>
-              <th scope="col">期限</th>
-              <th scope="col">
-                <span className="hidden">時刻</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {minutes.todos.map((todo, i) => (
-              <tr key={i}>
-                <td>{todo.what}</td>
-                <td>{todo.who}</td>
-                <td>{todo.due}</td>
-                <td>{time(todo.at)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <h2>話したこと</h2>
-      {minutes.topics.map((topic, i) => (
-        <section key={i}>
-          <h3>
-            <span>{topic.title}</span>
-            {time(topic.at)}
-          </h3>
-          <ul className="points">
-            {topic.points.map((point, j) => (
-              <li key={j}>{point}</li>
-            ))}
-          </ul>
-        </section>
-      ))}
-    </div>
   )
 }
 

@@ -5,7 +5,6 @@ import { type Detail, type Meeting, type SharedText, deleteMeeting, loadDetail, 
 import { clock, duration, markdown, minutesMarkdown, namer, plainText, startedAt, titleOf, voicesIn } from './format'
 import {
   AskedScreen,
-  MinutesDocument,
   MinutesMaker,
   MinutesRedo,
   PlayFrom,
@@ -15,6 +14,7 @@ import {
   useMinutes,
   useSharing,
 } from './minutes'
+import { MinutesEditor } from './minutes-editor'
 import { Button, CopyButton, ErrorNote, MemoField, TitleField, useNotes } from './parts'
 
 const TABS = { minutes: '議事録', transcript: '文字起こし', memo: 'メモ' }
@@ -116,7 +116,16 @@ export function ReviewScreen({ meeting, signedIn, onDeleted, onRedone }: {
 
           {tab === 'minutes' && written && (
             <>
-              <MinutesDocument minutes={written} onPlay={player.playFrom} />
+              {minutes.unsaved && (
+                <ErrorNote>直した内容を保存できませんでした。PC の空き容量を確かめてください</ErrorNote>
+              )}
+              <MinutesEditor
+                minutes={written}
+                people={['自分', ...voices.map((voice, i) => notes?.speakers[i]?.trim() || voice)]}
+                locked={minutes.view?.work.state === 'writing'}
+                onChange={minutes.change}
+                onPlay={player.playFrom}
+              />
               <MinutesRedo minutes={minutes} transcript={transcript} />
             </>
           )}
