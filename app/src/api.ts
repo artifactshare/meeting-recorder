@@ -53,6 +53,8 @@ export type Minutes = {
   decisions: { text: string; at: string | null }[]
   todos: { what: string; who: string; due: string; at: string | null }[]
   topics: { title: string; points: string[]; at: string | null }[]
+  /** The user changed what the assistant wrote. */
+  edited: boolean
 }
 export type MinutesView = {
   work: { state: 'idle' } | { state: 'writing' | 'failed'; assistant: Assistant }
@@ -96,6 +98,7 @@ export const loadMinutes = (id: number) => invoke<MinutesView>('minutes', { id }
 /** Returns at once. The minutes show up in `loadMinutes`. */
 export const writeMinutes = (id: number, assistant: Assistant, request: string) =>
   invoke<void>('write_minutes', { id, assistant, request })
+export const saveMinutes = (id: number, minutes: Minutes) => invoke<void>('save_minutes', { id, minutes })
 export const stopMinutes = (id: number) => invoke<void>('stop_minutes', { id })
 
 /** The AI agents on this PC, and whether they know how to read the meetings. */

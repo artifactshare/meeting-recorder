@@ -72,49 +72,60 @@ export function ErrorNote({ children }: { children: ReactNode }) {
 
 const SAVE_AFTER_MS = 400
 
-/** The title and memo of a meeting, written to disk while the user types. */
-export function useNotes(id: number) {
-  const [notes, setNotes] = useState<Notes>()
+/** Writes the latest value to disk while the user types, and at the latest when the screen is left. */
+export function useAutosave<T>(save: (value: T) => Promise<void>) {
   const [error, setError] = useState<string>()
-  const unsaved = useRef<Notes>(undefined)
+  const unsaved = useRef<T>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   const flush = useRef(async () => {
     clearTimeout(timer.current)
     const next = unsaved.current
-    if (!next) return
+    if (next === undefined) return
     unsaved.current = undefined
     try {
-      await saveNotes(id, next)
+      await save(next)
       setError(undefined)
     } catch (e) {
       unsaved.current ??= next
       setError(String(e))
     }
   }).current
+  useEffect(() => () => void flush(), [flush])
+
+  const queue = (value: T) => {
+    unsaved.current = value
+    clearTimeout(timer.current)
+    timer.current = setTimeout(flush, SAVE_AFTER_MS)
+  }
+  return { queue, flush, error }
+}
+
+/** The title and memo of a meeting. */
+export function useNotes(id: number) {
+  const [notes, setNotes] = useState<Notes>()
+  const [unread, setUnread] = useState<string>()
+  const { queue, error } = useAutosave((next: Notes) => saveNotes(id, next))
 
   useEffect(() => {
     let current = true
     loadNotes(id).then(
       (loaded) => current && setNotes(loaded),
-      (e) => current && setError(String(e)),
+      (e) => current && setUnread(String(e)),
     )
     return () => {
       current = false
-      void flush()
     }
-  }, [id, flush])
+  }, [id])
 
   const change = (part: Partial<Notes>) => {
     if (!notes) return
     const next = { ...notes, ...part }
     setNotes(next)
-    unsaved.current = next
-    clearTimeout(timer.current)
-    timer.current = setTimeout(flush, SAVE_AFTER_MS)
+    queue(next)
   }
 
-  return { notes, change, error }
+  return { notes, change, error: error ?? unread }
 }
 
 /** The title of the screen, which the user can change in place. */

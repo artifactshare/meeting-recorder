@@ -14,6 +14,20 @@ export function startedAt(id: number, now = new Date()): string {
   return `${dateOf(id, now)}（${weekday.format(id)}）${time.format(id)}`
 }
 
+/** 12月25日（金） */
+export function dayName(date: Date, now = new Date()): string {
+  return `${dateOf(date.getTime(), now)}（${weekday.format(date)}）`
+}
+
+export function dueChoices(now = new Date()): { label: string; value: string }[] {
+  const inDays = (days: number) => dayName(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days), now)
+  return [
+    { label: '今日', value: inDays(0) },
+    { label: '明日', value: inDays(1) },
+    { label: '来週の月曜', value: inDays(7 - ((now.getDay() + 6) % 7)) },
+  ]
+}
+
 /** The meetings under the names of the times they are from. The newest comes first, as in `meetings`. */
 export function groups(meetings: Meeting[], now = new Date()): [string, Meeting[]][] {
   const midnight = (daysAgo: number) =>
@@ -131,8 +145,27 @@ export function writingRequest(transcript: string): string {
 ${transcript}`
 }
 
+/** What an assistant puts behind words that it is not sure of. */
+const CHECK = /\s*[（(]\s*要確認\s*[）)]/g
+export const needsCheck = (text: string) => text.search(CHECK) >= 0
+export const confirmed = (text: string) => text.replace(CHECK, '')
+
+/** Without the lines that the user left empty. */
+export function tidied(minutes: Minutes): Minutes {
+  const isWritten = (text: string) => text.trim() !== ''
+  return {
+    ...minutes,
+    decisions: minutes.decisions.filter((d) => isWritten(d.text)),
+    todos: minutes.todos.filter((t) => isWritten(t.what)),
+    topics: minutes.topics
+      .map((t) => ({ ...t, title: isWritten(t.title) ? t.title : 'その他', points: t.points.filter(isWritten) }))
+      .filter((t, i) => t.points.length > 0 || isWritten(minutes.topics[i]?.title ?? '')),
+  }
+}
+
 /** The minutes as a document. */
-export function minutesMarkdown(meeting: Pick<Meeting, 'id' | 'seconds'>, title: string, minutes: Minutes): string {
+export function minutesMarkdown(meeting: Pick<Meeting, 'id' | 'seconds'>, title: string, all: Minutes): string {
+  const minutes = tidied(all)
   const list = (lines: string[]) => (lines.length > 0 ? lines.map((line) => `- ${line}`).join('\n') : 'なし')
   const cell = (text: string) => text.replaceAll('|', '\\|').replaceAll('\n', ' ')
   const todos = minutes.todos.map((t) => `| ${cell(t.what)} | ${cell(t.who)} | ${cell(t.due)} |`)

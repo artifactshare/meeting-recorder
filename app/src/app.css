@@ -18,6 +18,10 @@
   --danger: light-dark(#b42318, #ff8c86);
   --danger-strong: light-dark(#912018, #ffa9a4);
   --danger-tint: light-dark(rgb(180 35 24 / 0.07), rgb(255 140 134 / 0.12));
+  --mark: light-dark(#fef0b8, rgb(250 204 21 / 0.2));
+  --raised:
+    0 0 0 1px light-dark(rgb(15 15 15 / 0.06), rgb(231 226 216 / 0.14)),
+    0 8px 24px light-dark(rgb(15 15 15 / 0.12), rgb(0 0 0 / 0.5));
   --good: light-dark(#2f6b48, #7cc59a);
   /* On the filled buttons. */
   --on-fill: light-dark(#fff, #111315);
@@ -757,31 +761,20 @@ summary + pre {
   font-size: 16px;
   font-weight: 400;
   line-height: 1.8;
-  user-select: text;
 }
 .minutes-document h2 {
   margin: 32px 0 4px;
 }
-.minutes-document > ul li,
 .minutes-document h3 {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 16px;
-}
-.minutes-document > ul li {
-  padding: 6px 0;
-}
-.minutes-document > ul li + li {
-  border-top: 1px solid var(--line);
-}
-.minutes-document h3 {
-  margin-top: 12px;
+  flex: 1;
   font-size: 16px;
 }
+.minutes-document section {
+  margin-top: 12px;
+}
 .minutes-document .points li {
+  display: list-item;
   margin-left: 1.25em;
-  padding: 2px 0;
   list-style: disc;
 }
 .minutes-document .points li::marker {
@@ -791,8 +784,12 @@ summary + pre {
   width: 100%;
   border-collapse: collapse;
 }
+.minutes-document .lines li + li,
+.minutes-document td {
+  border-top: 1px solid var(--line);
+}
 .minutes-document :is(th, td) {
-  padding: 6px 16px 6px 0;
+  padding: 0 8px 0 0;
   text-align: left;
   vertical-align: top;
 }
@@ -800,15 +797,8 @@ summary + pre {
   width: 1%;
   padding-right: 0;
 }
-.minutes-document td {
-  border-top: 1px solid var(--line);
-}
-.minutes-document td:not(:first-child) {
-  font-size: 14px;
-  line-height: 28.8px;
-}
 .minutes-document :is(td, th):nth-child(2) {
-  min-width: 5em;
+  min-width: 5.5em;
 }
 .minutes-document :is(td, th):nth-child(3) {
   min-width: 7em;
@@ -817,6 +807,240 @@ summary + pre {
   color: var(--ink-faint);
   font-size: 13px;
   font-weight: 400;
+}
+/* Too narrow for four columns: the text gets a line of its own. */
+@media (max-width: 860px) {
+  .minutes-document thead {
+    display: none;
+  }
+  .minutes-document tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr 172px;
+    border-top: 1px solid var(--line);
+  }
+  .minutes-document tbody td {
+    border: 0;
+  }
+  .minutes-document td:first-child {
+    grid-column: 1 / -1;
+    padding: 0;
+  }
+  .minutes-document td:last-child {
+    width: auto;
+  }
+}
+.row {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+}
+
+/* The text lies behind the field a second time, so that the field is as high as its text. */
+.grow {
+  display: grid;
+  flex: 1;
+  margin-left: -8px;
+}
+.grow::after {
+  visibility: hidden;
+  content: attr(data-text);
+}
+.grow::after,
+.grow textarea {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  letter-spacing: inherit;
+  line-break: strict;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.grow textarea {
+  overflow: hidden;
+  background: none;
+  resize: none;
+  transition: background-color 120ms ease-out;
+}
+.grow textarea:not(:read-only):hover {
+  background: var(--hover);
+}
+.grow textarea:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  background: var(--paper);
+}
+.grow textarea:read-only {
+  outline: 0;
+}
+/* What the assistant was not sure of. */
+.grow.doubt textarea:not(:focus),
+.pick.doubt:not(:hover) {
+  background: var(--mark);
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  gap: 4px;
+  height: 37px;
+}
+.confirm,
+.add,
+.remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.confirm {
+  color: var(--accent);
+}
+.add {
+  height: 36px;
+  margin-left: -8px;
+  font-size: 14px;
+}
+:is(.confirm, .add, .remove):hover {
+  background: var(--hover);
+}
+.remove {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  opacity: 0;
+}
+:is(.row, tr):is(:hover, :focus-within) .remove {
+  opacity: 1;
+}
+
+.pick {
+  display: block;
+  width: 100%;
+  min-height: 37px;
+  margin-left: -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pick:not(:disabled):hover,
+.pick[aria-expanded='true'] {
+  background: var(--hover);
+}
+.pick.unknown {
+  color: var(--ink-faint);
+}
+.pick:disabled {
+  cursor: default;
+}
+.panel {
+  position: fixed;
+  width: 248px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paper-raised);
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: var(--raised);
+}
+.panel .field {
+  width: calc(100% - 8px);
+  height: 36px;
+  margin: 4px;
+  padding: 0 10px;
+  border: 1px solid light-dark(rgb(55 53 47 / 0.57), rgb(231 226 216 / 0.5));
+  border-radius: 6px;
+  background: var(--paper);
+}
+.panel-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+}
+.panel-item .facts {
+  margin: 0;
+}
+.panel-item:hover,
+.panel-item:focus {
+  background: var(--hover);
+}
+.panel-item input {
+  border: 0;
+  background: none;
+}
+
+.check-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 6px;
+  background: var(--mark);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.toast {
+  position: fixed;
+  bottom: 80px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 4px 4px 4px 16px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 14px;
+  transform: translateX(-50%);
+}
+.toast button {
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.toast button:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -2px;
 }
 .minutes-redo {
   display: grid;
@@ -877,9 +1101,7 @@ dialog {
   border-radius: 8px;
   background: var(--paper-raised);
   color: inherit;
-  box-shadow:
-    0 0 0 1px light-dark(rgb(15 15 15 / 0.06), rgb(231 226 216 / 0.14)),
-    0 8px 24px light-dark(rgb(15 15 15 / 0.12), rgb(0 0 0 / 0.5));
+  box-shadow: var(--raised);
 }
 dialog::backdrop {
   background: rgb(15 15 15 / 0.4);

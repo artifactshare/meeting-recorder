@@ -375,6 +375,15 @@ fn minutes(app: State<Arc<App>>, id: MeetingId) -> Answer<MinutesView> {
     Ok(MinutesView { work, minutes: app.library.minutes(id).map_err(text)? })
 }
 
+/// Keeps what the user changed in the minutes.
+#[tauri::command(async)]
+fn save_minutes(app: State<Arc<App>>, id: MeetingId, minutes: Minutes) -> Answer<()> {
+    if matches!(app.desk.work(id), Work::Writing { .. }) {
+        return Err("an assistant is writing the minutes".into());
+    }
+    app.library.save_minutes(id, &minutes).map_err(text)
+}
+
 /// Whether the AI agents on this PC can read the meetings.
 #[tauri::command(async)]
 fn agent_skill() -> Skill {
@@ -439,6 +448,7 @@ fn main() {
             assistants,
             minutes,
             write_minutes,
+            save_minutes,
             stop_minutes,
             ask_assistant,
             agent_skill,
