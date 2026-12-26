@@ -239,7 +239,7 @@ impl RecordingFolder {
         self.path.join("transcript.lock")
     }
 
-    fn transcript_path(&self) -> PathBuf {
+    pub fn transcript_path(&self) -> PathBuf {
         self.path.join("transcript.json")
     }
 

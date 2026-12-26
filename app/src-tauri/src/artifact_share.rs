@@ -26,6 +26,8 @@ const CLIENT_ID: &str = "artifactshare-cli";
 pub struct ArtifactShare {
     server: String,
     credential: PathBuf,
+    /// Exists while the workspace of the user has pages for meetings.
+    pages: PathBuf,
     /// Each use of the credential replaces it, so only one may happen at a time.
     client: Mutex<Client>,
 }
@@ -62,6 +64,23 @@ pub struct Shared {
     pub url: String,
     /// Of the text, which spares sending the same one again.
     sha256: String,
+    /// The same for what lies beside the text.
+    #[serde(default)]
+    meeting_sha256: String,
+    /// `Library::stamp` when all of it was sent.
+    #[serde(default)]
+    pub stamp: String,
+    /// The user deleted the file there or gave it away.
+    #[serde(default)]
+    pub gone: bool,
+}
+
+/// A meeting for its page.
+pub struct PageContent<'a> {
+    pub markdown: &'a str,
+    /// What only the user sees beside the text, as `PUT /api/meetings/{id}` takes it.
+    pub meeting: &'a Value,
+    pub stamp: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -74,7 +93,63 @@ struct Uploaded {
 
 impl ArtifactShare {
     pub fn new(server: &str, credential: PathBuf) -> Self {
-        Self { server: server.into(), credential, client: Mutex::default() }
+        let pages = credential.with_extension("pages");
+        Self { server: server.into(), credential, pages, client: Mutex::default() }
+    }
+
+    pub fn has_pages(&self) -> bool {
+        self.pages.exists()
+    }
+
+    /// Asks whether the workspace of the user has pages for meetings.
+    pub fn look_for_pages(&self) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Pages {
+            enabled: bool,
+        }
+        let client = self.client.lock().unwrap();
+        let token = self.access_token(&client)?;
+        let response = client.get(self.url("/api/meetings")).bearer_auth(token).send()?;
+        // A server from before the pages knows no such address.
+        let gone = matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::FORBIDDEN);
+        if !gone && read_answer::<Pages>(response)?.enabled {
+            std::fs::write(&self.pages, "")?;
+        } else if self.has_pages() {
+            std::fs::remove_file(&self.pages)?;
+        }
+        Ok(())
+    }
+
+    /// Brings the page of a meeting up to date. One that the user deleted stays away, unless the user
+    /// asks for it with `again`.
+    pub fn save_page(&self, record: &Path, page: &PageContent, again: bool) -> Result<()> {
+        let known = read::<Shared>(record)?;
+        if let Some(known) = known.filter(|known| known.gone) {
+            if !again {
+                return Ok(());
+            }
+            std::fs::remove_file(record).with_context(|| format!("cannot forget {}", known.url))?;
+        }
+        let client = self.client.lock().unwrap();
+        let token = self.access_token(&client)?;
+        let mut shared = match self.save_text(&client, &token, record, "minutes.md", page.markdown, again)? {
+            Some(shared) => shared,
+            None => return forget(record),
+        };
+        let json = serde_json::to_vec(page.meeting)?;
+        let sha256 = hex(&Sha256::digest(&json));
+        if shared.meeting_sha256 != sha256 {
+            let request = client.put(self.url(&format!("/api/meetings/{}", shared.id)));
+            let request = request.bearer_auth(&token).header("Content-Type", "application/json");
+            let response = request.body(json).send()?;
+            if response.status() == StatusCode::NOT_FOUND {
+                return forget(record);
+            }
+            read_answer::<Value>(response)?;
+            shared.meeting_sha256 = sha256;
+        }
+        shared.stamp = page.stamp.into();
+        write_whole(record, &serde_json::to_vec_pretty(&shared)?)
     }
 
     pub fn is_signed_in(&self) -> bool {
@@ -144,31 +219,60 @@ impl ArtifactShare {
 
     /// Puts `markdown` into the file that `record` remembers, or into a new one.
     pub fn save_file(&self, record: &Path, name: &str, markdown: &str) -> Result<Shared> {
+        if let Some(known) = read::<Shared>(record)?
+            && known.sha256 == hex(&Sha256::digest(markdown))
+        {
+            return Ok(known);
+        }
+        let client = self.client.lock().unwrap();
+        let token = self.access_token(&client)?;
+        let shared = self.save_text(&client, &token, record, name, markdown, true)?;
+        shared.context("the file is gone")
+    }
+
+    /// Answers `None` when the file is gone and `again` does not ask for a new one.
+    fn save_text(
+        &self,
+        client: &Client,
+        token: &str,
+        record: &Path,
+        name: &str,
+        markdown: &str,
+        again: bool,
+    ) -> Result<Option<Shared>> {
         let sha256 = hex(&Sha256::digest(markdown));
         let known = read::<Shared>(record)?;
         if let Some(known) = &known
             && known.sha256 == sha256
         {
-            return Ok(known.clone());
+            return Ok(Some(known.clone()));
         }
-        let client = self.client.lock().unwrap();
-        let token = self.access_token(&client)?;
         let updated = match &known {
-            Some(known) => self.update(&client, &token, known, name, markdown)?,
+            Some(known) => self.update(client, token, known, name, markdown)?,
             None => None,
         };
+        let is_update = updated.is_some();
         let uploaded = match updated {
             Some(uploaded) => uploaded,
+            None if known.is_some() && !again => return Ok(None),
             None => {
                 let form = file(name, markdown)?.text("visibility", "private");
                 let request = client.post(self.url("/api/shareables/uploads"));
-                answer(request.bearer_auth(&token).multipart(form))?
+                answer(request.bearer_auth(token).multipart(form))?
             }
         };
-        let shared =
-            Shared { id: uploaded.id, version: uploaded.version_id, url: uploaded.share_url, sha256 };
+        let beside = known.filter(|_| is_update).map(|known| known.meeting_sha256);
+        let shared = Shared {
+            id: uploaded.id,
+            version: uploaded.version_id,
+            url: uploaded.share_url,
+            sha256,
+            meeting_sha256: beside.unwrap_or_default(),
+            stamp: String::new(),
+            gone: false,
+        };
         write_whole(record, &serde_json::to_vec_pretty(&shared)?)?;
-        Ok(shared)
+        Ok(Some(shared))
     }
 
     /// Answers `None` when the file is gone.
@@ -268,9 +372,14 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
-/// The address of the file that `record` remembers, if there is one.
-pub fn shared_url(record: &Path) -> Result<Option<String>> {
-    Ok(read::<Shared>(record)?.map(|shared| shared.url))
+/// The file that `record` remembers, if there is one.
+pub fn shared(record: &Path) -> Result<Option<Shared>> {
+    read(record)
+}
+
+fn forget(record: &Path) -> Result<()> {
+    let Some(shared) = read::<Shared>(record)? else { return Ok(()) };
+    write_whole(record, &serde_json::to_vec_pretty(&Shared { gone: true, ..shared })?)
 }
 
 #[cfg(test)]
@@ -392,6 +501,87 @@ mod tests {
         assert_eq!(save("2").version, "v8");
         assert_eq!(save("3").id, "a2");
         assert!(requests.lock().unwrap()[4].contains("expected_version=v7"));
+    }
+
+    #[test]
+    fn a_page_gets_the_meeting_beside_the_minutes_and_sends_only_what_changed() {
+        let temp = Temp::new("page");
+        let (server, requests) = serve(vec![
+            refreshed("b"),
+            uploaded("a1", "v1"),
+            ("200 OK", json!({ "id": "a1" })),
+            refreshed("c"),
+            uploaded("a1", "v2"),
+            refreshed("d"),
+            ("200 OK", json!({ "id": "a1" })),
+        ]);
+        let share = temp.signed_in(&server);
+        let save = |markdown, notes: &str, stamp| {
+            let meeting = json!({ "notes": notes });
+            share
+                .save_page(&temp.record(), &PageContent { markdown, meeting: &meeting, stamp }, false)
+                .unwrap();
+            let shared = shared(&temp.record()).unwrap().unwrap();
+            assert_eq!((shared.stamp.as_str(), shared.gone), (stamp, false));
+        };
+        save("# 1", "a", "s1");
+        save("# 2", "a", "s2");
+        save("# 2", "b", "s3");
+        let requests = requests.lock().unwrap();
+        assert!(requests[2].starts_with("PUT /api/meetings/a1 ") && requests[2].contains(r#"{"notes":"a"}"#));
+        assert!(requests[4].starts_with("POST /api/shareables/a1/versions"));
+        assert!(requests[6].contains(r#"{"notes":"b"}"#));
+        assert_eq!(requests.len(), 7);
+    }
+
+    #[test]
+    fn a_page_that_the_user_deleted_stays_away_until_asked_for() {
+        let temp = Temp::new("page-gone");
+        let (server, requests) = serve(vec![
+            refreshed("b"),
+            uploaded("a1", "v1"),
+            ("200 OK", json!({})),
+            refreshed("c"),
+            ("404 Not Found", json!({})),
+            refreshed("d"),
+            uploaded("a2", "v1"),
+            ("200 OK", json!({})),
+        ]);
+        let share = temp.signed_in(&server);
+        let meeting = json!({});
+        let save = |markdown, again| {
+            share
+                .save_page(&temp.record(), &PageContent { markdown, meeting: &meeting, stamp: "s" }, again)
+                .unwrap();
+            shared(&temp.record()).unwrap().unwrap()
+        };
+        save("1", false);
+        assert!(save("2", false).gone);
+        assert!(save("3", false).gone);
+        assert_eq!(requests.lock().unwrap().len(), 5);
+        let back = save("3", true);
+        assert_eq!((back.id.as_str(), back.gone), ("a2", false));
+    }
+
+    #[test]
+    fn the_app_remembers_whether_there_are_pages() {
+        let temp = Temp::new("pages");
+        let (server, _) = serve(vec![
+            refreshed("b"),
+            ("200 OK", json!({ "enabled": true })),
+            refreshed("c"),
+            ("500 Internal Server Error", json!({})),
+            refreshed("d"),
+            ("403 Forbidden", json!({})),
+        ]);
+        let share = temp.signed_in(&server);
+        assert!(!share.has_pages());
+        share.look_for_pages().unwrap();
+        assert!(share.has_pages());
+        assert!(share.look_for_pages().is_err());
+        assert!(share.has_pages());
+        share.look_for_pages().unwrap();
+        assert!(!share.has_pages());
     }
 
     #[test]

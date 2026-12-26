@@ -605,6 +605,9 @@ summary + pre {
   font-size: 13px;
   font-weight: 400;
 }
+.whereabouts.warning {
+  color: var(--ink);
+}
 .meeting-bar .whereabouts {
   flex: 1;
 }
@@ -862,6 +865,26 @@ summary + pre {
 }
 .follow span {
   flex: none;
+}
+.upload {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: fit-content;
+  margin-top: 12px;
+  font-size: 13px;
+}
+.upload input {
+  flex: none;
+  margin: 0;
+  translate: 0 2px;
+}
+.recording .upload {
+  margin-bottom: 16px;
+}
+.upload .facts {
+  display: block;
+  margin-top: 2px;
 }
 .follow select {
   min-width: 0;

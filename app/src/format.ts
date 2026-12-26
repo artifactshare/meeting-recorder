@@ -179,6 +179,15 @@ export function tidied(minutes: Minutes): Minutes {
   }
 }
 
+const pageHead = (meeting: Pick<Meeting, 'id' | 'seconds'>, title: string) => [
+  `# ${title}`,
+  `${year.format(meeting.id)} ${time.format(meeting.id)}、${duration(meeting.seconds ?? 0)}`,
+]
+
+/** What stands on the page of a meeting until it has minutes. */
+export const pageOf = (meeting: Pick<Meeting, 'id' | 'seconds'>, title: string) =>
+  [...pageHead(meeting, title), '議事録はまだありません。'].join('\n\n') + '\n'
+
 /** The minutes as a document. */
 export function minutesMarkdown(meeting: Pick<Meeting, 'id' | 'seconds'>, title: string, all: Minutes): string {
   const minutes = tidied(all)
@@ -192,8 +201,7 @@ export function minutesMarkdown(meeting: Pick<Meeting, 'id' | 'seconds'>, title:
   })
   const head = tracked ? '| やること | 担当 | 期限 | 状態 |\n| --- | --- | --- | --- |' : '| やること | 担当 | 期限 |\n| --- | --- | --- |'
   return [
-    `# ${title}`,
-    `${year.format(meeting.id)} ${time.format(meeting.id)}、${duration(meeting.seconds ?? 0)}`,
+    ...pageHead(meeting, title),
     minutes.overview,
     '## 決まったこと',
     list(minutes.decisions.map((d) => d.text)),

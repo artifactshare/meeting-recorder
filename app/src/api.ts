@@ -16,7 +16,12 @@ export type Meeting = {
   failure: string | null
   /** The transcript is being made anew, and the previous one can be taken back. */
   has_previous: boolean
+  upload: Upload | null
 }
+
+/** Where the page of the meeting on Artifact Share stands. `old` means that the texts on this PC changed
+ * since, `gone` that the user deleted it there or gave it away. */
+export type Upload = { on: boolean; page: 'none' | 'old' | 'current' | 'gone'; stamp: string }
 
 export type Setup = {
   model: { state: 'downloading' | 'waiting'; share: number } | { state: 'ready' }
@@ -25,6 +30,8 @@ export type Setup = {
   update_ready: boolean
   /** The app may save transcripts to Artifact Share. */
   signed_in: boolean
+  /** Meetings get pages on Artifact Share by themselves. */
+  has_pages: boolean
 }
 
 export type Notes = {
@@ -34,6 +41,8 @@ export type Notes = {
   speakers: string[]
   /** The meeting that this one continues. */
   follows: number | null
+  /** The meeting goes to its page on Artifact Share. */
+  uploads: boolean
 }
 
 export type Segment = {
@@ -101,6 +110,17 @@ export const cancelSignIn = () => invoke<void>('cancel_sign_in')
 /** Saves the text where only the user can open it, and answers its address. */
 export const saveShared = (id: number, text: SharedText, markdown: string) =>
   invoke<string>('save_shared', { id, text, markdown })
+/** What `savePage` puts beside the minutes, where only the user sees it. */
+type PageMeeting = {
+  started_at: string
+  seconds: number
+  transcript: { start: number; speaker: string; text: string }[]
+  notes: string
+}
+export const loadPageStamp = (id: number) => invoke<string>('page_stamp', { id })
+export const savePage = (page: { id: number; markdown: string; meeting: PageMeeting; stamp: string; again: boolean }) =>
+  invoke<void>('save_page', page)
+/** Opens the browser. A meeting without minutes shows its transcript there. */
 export const openShared = (id: number, text: SharedText) => invoke<void>('open_shared', { id, text })
 
 /** The assistants on this PC that the user is signed in to. */

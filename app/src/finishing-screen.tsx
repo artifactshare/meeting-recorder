@@ -2,11 +2,13 @@ import { useState } from 'react'
 
 import { type Meeting, retryTranscript, takeBackTranscript } from './api'
 import { duration, startedAt } from './format'
+import { UploadField } from './pages'
 import { Button, ErrorNote, MemoField, TitleField, useNotes } from './parts'
 
-export function FinishingScreen({ meeting, modelReady, onChanged }: {
+export function FinishingScreen({ meeting, modelReady, hasPages, onChanged }: {
   meeting: Meeting
   modelReady: boolean
+  hasPages: boolean
   onChanged: () => Promise<void>
 }) {
   const { notes, change, error } = useNotes(meeting.id)
@@ -39,6 +41,7 @@ export function FinishingScreen({ meeting, modelReady, onChanged }: {
           {startedAt(meeting.id)}
           {meeting.seconds !== null && `、${duration(meeting.seconds)}`}
         </p>
+        {hasPages && <UploadField upload={meeting.upload} notes={notes} onChange={change} />}
         {meeting.failure ? (
           <section>
             <h2>文字にできませんでした</h2>
